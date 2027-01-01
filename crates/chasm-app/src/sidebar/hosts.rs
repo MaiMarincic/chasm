@@ -1300,7 +1300,7 @@ mod tests {
     /// The narrowest sidebar, that of the largest text.
     fn narrowest() -> f32 {
         let zoom = f32::from(chasm_config::Ui::MAX_TEXT_SIZE) / 14.;
-        crate::sidebar::width(zoom, 0.)
+        crate::sidebar::SidebarSize::default().width(zoom, 0.)
     }
 
     #[gpui::test]

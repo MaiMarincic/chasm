@@ -723,9 +723,12 @@ impl TerminalView {
         };
         // A row stays in view, to read on from.
         let page = (screen.rows.len() as i64 - 1).max(1);
+        let half = (screen.rows.len() as i64 / 2).max(1);
         let lines = match scroll {
             Scroll::PageUp => page,
             Scroll::PageDown => -page,
+            Scroll::HalfUp => half,
+            Scroll::HalfDown => -half,
             Scroll::Top => i64::MAX,
             Scroll::Bottom => -i64::MAX,
         };

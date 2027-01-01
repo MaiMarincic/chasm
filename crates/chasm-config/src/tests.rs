@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::*;
+use crate::keys::{DEFAULT_NORMAL, MODAL_PREFIX_KEY};
 
 pub(super) const HOME: &str = if cfg!(windows) {
     "C:/home/u"
@@ -1384,6 +1385,85 @@ fn a_channel_key_replaces_the_sequences_it_overlaps() {
     );
     let keys: Vec<&str> = c.keys.prefix.keys().map(String::as_str).collect();
     assert_eq!(keys, ["g", "h x"]);
+}
+
+#[test]
+fn normal_mode_has_its_own_built_in_keys() {
+    let keys = |yaml: &str| {
+        let parsed = parse(yaml);
+        assert_eq!(rendered(&parsed), Vec::<String>::new());
+        parsed.config.unwrap().keys
+    };
+    let runs = |keys: &Keys, key: &str| {
+        (keys.prefix_bindings().into_iter())
+            .find(|(bound, _)| bound == key)
+            .map(|(_, binding)| binding)
+    };
+    let command = |name: &str| Some(KeyBinding::Command(name.into()));
+    let without = keys("{}\n");
+    assert!(!without.modal);
+    assert_eq!(without.prefix_key.as_deref(), Some(DEFAULT_PREFIX_KEY));
+    assert_eq!(runs(&without, "j"), command("focus-down"));
+    let modal = keys("keys:\n  modal: true\n  prefix:\n    e: none\n    x: toggle-zoom\n");
+    assert!(modal.modal);
+    assert_eq!(modal.prefix_key.as_deref(), Some(MODAL_PREFIX_KEY));
+    assert_eq!(runs(&modal, "j"), command("next-worktree"));
+    assert_eq!(runs(&modal, "d d"), command("close-pane"));
+    // The file's keys merge over them as they do over the prefix's.
+    assert_eq!(runs(&modal, "x"), command("toggle-zoom"));
+    assert_eq!(runs(&modal, "e"), None);
+    let own = keys("keys:\n  modal: true\n  prefix_key: ctrl-space\n");
+    assert_eq!(own.prefix_key.as_deref(), Some("ctrl-space"));
+}
+
+/// Every built-in key of normal mode is one the file could bind, to a
+/// command there is, and no key runs something that others wait behind.
+#[test]
+fn the_built_in_keys_of_normal_mode_are_sound() {
+    let mut seen = std::collections::BTreeSet::new();
+    for (key, name) in DEFAULT_NORMAL {
+        assert!(COMMAND_NAMES.contains(name), "{name}");
+        assert!(seen.insert(*key), "{key} twice");
+        if let Some((first, _)) = key.split_once(' ') {
+            assert!(
+                DEFAULT_NORMAL.iter().all(|(other, _)| *other != first),
+                "{first} runs at once"
+            );
+        }
+        let yaml = format!("keys:\n  modal: true\n  prefix:\n    \"{key}\": {name}\n");
+        assert_eq!(rendered(&parse(&yaml)), Vec::<String>::new(), "{key}");
+    }
+}
+
+#[test]
+fn insert_mode_can_always_be_left() {
+    let parsed = parse("keys:\n  modal: true\n  prefix_key: none\n");
+    assert_eq!(rendered(&parsed).len(), 1, "{:?}", rendered(&parsed));
+    assert!(!parsed.has_errors());
+    let keys = parsed.config.unwrap().keys;
+    assert_eq!(keys.prefix_key.as_deref(), Some(MODAL_PREFIX_KEY));
+}
+
+#[test]
+fn insert_mode_can_always_be_entered() {
+    let insert = |yaml: &str, warnings: usize| {
+        let parsed = parse(yaml);
+        assert!(!parsed.has_errors());
+        assert_eq!(rendered(&parsed).len(), warnings, "{:?}", rendered(&parsed));
+        let bound = parsed.config.unwrap().keys.prefix_bindings();
+        let mut keys = (bound.into_iter())
+            .filter(|(_, b)| matches!(b, KeyBinding::Command(name) if name == "insert-mode"))
+            .map(|(key, _)| key);
+        let key = keys.next();
+        assert_eq!(keys.next(), None);
+        key
+    };
+    for taken in ["i: toggle-zoom", "i: none", "\"i x\": toggle-zoom"] {
+        let yaml = format!("keys:\n  modal: true\n  prefix:\n    {taken}\n");
+        assert_eq!(insert(&yaml, 1).as_deref(), Some("i"), "{taken}");
+    }
+    let moved = "keys:\n  modal: true\n  prefix:\n    i: toggle-zoom\n    o: insert-mode\n";
+    assert_eq!(insert(moved, 0).as_deref(), Some("o"));
 }
 
 #[test]

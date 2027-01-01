@@ -227,6 +227,7 @@ impl Shell {
         self.text_size.offset = crate::text_size::parse(display);
         chasm_ui::theme::set_zoom(self.text_size.scale(), cx);
         self.sidebar_hidden = sidebar::hidden_in(display);
+        self.sidebar_size = sidebar::SidebarSize::read(display);
         self.sort_choice = sidebar::SortChoice::read(display);
         let all = SidebarModel::rebuild(&stored.rows, None);
         let model = match &stored.profile {

@@ -83,14 +83,79 @@ pub const WIDTH: f32 = 336.;
 /// takes.
 const WINDOW_SHARE: f32 = 0.4;
 
-/// The sidebar's width in design px, at `zoom` times the design's text
-/// size in a window `window_px` wide. A larger text widens it, short of
-/// [`WINDOW_SHARE`] of the window, but never draws it narrower than
-/// [`WIDTH`] px, its width at the design's size; a smaller text narrows
-/// it with the text.
-pub fn width(zoom: f32, window_px: f32) -> f32 {
-    let cap = (WINDOW_SHARE * window_px).max(WIDTH);
-    (WIDTH * zoom).min(cap) / zoom
+/// How wide the user made the sidebar, in design px at the design's text
+/// size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SidebarSize(f32);
+
+impl Default for SidebarSize {
+    fn default() -> Self {
+        Self(WIDTH)
+    }
+}
+
+impl SidebarSize {
+    /// How much a press of its keys changes it.
+    const STEP: f32 = 24.;
+    const MIN: f32 = WIDTH - 4. * Self::STEP;
+    const MAX: f32 = WIDTH + 10. * Self::STEP;
+    /// Its key in the `display` blob.
+    const KEY: &'static str = "sidebar_width";
+
+    /// A step wider, or narrower.
+    pub fn step(self, wider: bool) -> Self {
+        let by = if wider { Self::STEP } else { -Self::STEP };
+        Self((self.0 + by).clamp(Self::MIN, Self::MAX))
+    }
+
+    /// The sidebar's width in design px, at `zoom` times the design's text
+    /// size in a window `window_px` wide. A larger text or size widens it,
+    /// short of [`WINDOW_SHARE`] of the window, but never draws it narrower
+    /// than [`WIDTH`] px, or than the size if that is narrower; a smaller
+    /// text narrows it with the text.
+    pub fn width(self, zoom: f32, window_px: f32) -> f32 {
+        let cap = (WINDOW_SHARE * window_px).max(self.0.min(WIDTH));
+        (self.0 * zoom).min(cap) / zoom
+    }
+
+    /// The size a `display` blob keeps; the default when it says nothing or
+    /// can't be read.
+    pub fn read(blob: Option<&str>) -> Self {
+        blob.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
+            .and_then(|v| v.get(Self::KEY)?.as_f64())
+            .map_or_else(Self::default, |px| {
+                Self((px as f32).clamp(Self::MIN, Self::MAX))
+            })
+    }
+
+    /// `blob` with the size in it, nothing for the default, and the rest
+    /// kept; `None` if `blob` isn't a JSON object, which it would lose.
+    pub fn patch(self, blob: Option<&str>) -> Option<String> {
+        let value = (self != Self::default()).then(|| f64::from(self.0).into());
+        patch_display(Self::KEY, value, blob)
+    }
+}
+
+/// `blob`, a `display` blob, with `value` at `key`, or without the key, and
+/// the rest kept; `None` if it isn't a JSON object, which it would lose.
+fn patch_display(
+    key: &str,
+    value: Option<serde_json::Value>,
+    blob: Option<&str>,
+) -> Option<String> {
+    use serde_json::Value;
+    let mut root = match blob {
+        None => serde_json::Map::new(),
+        Some(b) => match serde_json::from_str::<Value>(b).ok()? {
+            Value::Object(root) => root,
+            _ => return None,
+        },
+    };
+    match value {
+        Some(value) => root.insert(key.into(), value),
+        None => root.remove(key),
+    };
+    Some(Value::Object(root).to_string())
 }
 
 /// The key of the `display` blob that says the sidebar is hidden.
@@ -108,20 +173,7 @@ pub fn hidden_in(blob: Option<&str>) -> bool {
 /// and the rest kept; `None` if `blob` isn't a JSON object, which it would
 /// lose.
 pub fn patch_hidden(hidden: bool, blob: Option<&str>) -> Option<String> {
-    use serde_json::Value;
-    let mut root = match blob {
-        None => serde_json::Map::new(),
-        Some(b) => match serde_json::from_str::<Value>(b).ok()? {
-            Value::Object(root) => root,
-            _ => return None,
-        },
-    };
-    if hidden {
-        root.insert(HIDDEN_KEY.into(), true.into());
-    } else {
-        root.remove(HIDDEN_KEY);
-    }
-    Some(Value::Object(root).to_string())
+    patch_display(HIDDEN_KEY, hidden.then(|| true.into()), blob)
 }
 
 /// The key of the `display` blob that holds the sort button's choice.
@@ -3092,7 +3144,7 @@ mod tests {
     use chasm_model::{InterruptReason, RunOutcome};
     use chasm_protocol::{AttentionRank, AttentionReason, EffectiveAttention, SessionStatus};
 
-    use super::{IdleStop, agent_glyph, process_tip, status_label};
+    use super::{IdleStop, SidebarSize, agent_glyph, process_tip, status_label};
     use super::{WorktreeDrag, folds::WorktreeDropAt, worktree_lands};
     use crate::fixtures::agent_row as row;
     use crate::icons::Icon;
@@ -3107,6 +3159,23 @@ mod tests {
             starting: false,
             lost: false,
         }
+    }
+
+    #[test]
+    fn the_sidebar_is_sized_in_steps_and_kept() {
+        let size = SidebarSize::default();
+        assert_eq!(size.step(true).step(false), size);
+        let far = |wider| (0..50).fold(size, |size, _| size.step(wider));
+        assert!(far(false).width(1., 2000.) < size.width(1., 2000.));
+        assert!(far(true).width(1., 2000.) > size.width(1., 2000.));
+        // Kept beside what else the blob holds, and gone at the default.
+        let blob = r#"{"other":1}"#;
+        let kept = size.step(true).patch(Some(blob)).unwrap();
+        assert!(kept.contains("\"other\":1"), "{kept}");
+        assert_eq!(SidebarSize::read(Some(&kept)), size.step(true));
+        assert_eq!(size.patch(Some(&kept)).as_deref(), Some(blob));
+        assert_eq!(SidebarSize::read(None), size);
+        assert_eq!(size.step(true).patch(Some("[]")), None);
     }
 
     #[test]

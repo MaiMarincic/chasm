@@ -1484,6 +1484,15 @@ const KEYS: &[Key] = &[
         default: "",
     },
     Key {
+        path: keys::MODAL,
+        set: |c, n, _| {
+            c.keys.modal = boolean(n)?;
+            Ok(())
+        },
+        get: |c| Some(c.keys.modal.to_string()),
+        default: "",
+    },
+    Key {
         path: "ui.theme",
         set: |c, n, _| {
             c.ui.theme = theme_setting(n, &c.ui.custom_themes)?;

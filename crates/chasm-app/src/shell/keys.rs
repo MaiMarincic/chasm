@@ -149,6 +149,15 @@ pub(super) fn over_history(cmd: Cmd) -> OverHistory {
         | Cmd::ChooseWindow
         | Cmd::Search
         | Cmd::StepLine { .. }
+        | Cmd::StepWorktree { .. }
+        | Cmd::StepAgent { .. }
+        | Cmd::StepMachine { .. }
+        | Cmd::ChooseAgentInNeed
+        | Cmd::ShowAllProjects
+        | Cmd::SizeSidebar { .. }
+        | Cmd::CloseWorktree
+        | Cmd::InsertMode
+        | Cmd::Quit
         | Cmd::Line(_)
         | Cmd::Script(_)
         | Cmd::Popup(_)
@@ -188,6 +197,7 @@ pub(super) fn over_history(cmd: Cmd) -> OverHistory {
         | Cmd::TextReset
         | Cmd::ShowKeys
         | Cmd::NextAttention
+        | Cmd::PrevAttention
         | Cmd::ArchiveSession
         | Cmd::RestoreSession
         | Cmd::SnoozeSession
@@ -215,6 +225,10 @@ fn needs_panes(cmd: Cmd) -> bool {
                 | Cmd::LastTab
                 | Cmd::CloseTab
                 | Cmd::Navigate { .. }
+                | Cmd::NavigateAgents { .. }
+                | Cmd::CopyFolder
+                | Cmd::CopyLastReply
+                | Cmd::HalfPage { .. }
                 | Cmd::StopTurn
                 | Cmd::CopySessionLink
                 | Cmd::CopyDebugInfo
@@ -350,6 +364,10 @@ impl Shell {
             Cmd::TextReset => return self.step_size(None, window, cx),
             // The window's layout, wherever the keys are.
             Cmd::ToggleSidebar => return self.toggle_sidebar(window, cx),
+            Cmd::SizeSidebar { wider } => return self.size_sidebar(wider, window, cx),
+            Cmd::InsertMode => return self.enter_insert(window, cx),
+            Cmd::HalfPage { down } => return self.half_page(down, window, cx),
+            Cmd::Quit => return crate::app_window::quit(window, cx),
             // With the keys, the changes panel steps through what it
             // showed before the window does through what it selected.
             Cmd::Navigate { forward }
@@ -440,6 +458,8 @@ impl Shell {
             Cmd::InspectDevice => return self.inspect_device(window, cx),
             Cmd::FoldDevice => return self.fold_device(cx),
             Cmd::ChooseDevice => return self.open_palette(Some(List::Devices), window, cx),
+            Cmd::ChooseAgentInNeed => return self.open_palette(Some(List::Agents), window, cx),
+            Cmd::ShowAllProjects => self.reveal_sidebar(window, cx),
             Cmd::ShowProcesses => return self.toggle_all_processes(window, cx),
             Cmd::MaximiseChanges => return self.maximise_changes(None, window, cx),
             Cmd::StepComment { .. }
@@ -518,6 +538,9 @@ impl Shell {
             }
             _ => {}
         }
+        if self.run_normal_cmd(cmd, cx) {
+            return;
+        }
         match cmd {
             Cmd::NewShellTab => {
                 if let Some(worktree) = self.selected_worktree() {
@@ -540,6 +563,7 @@ impl Shell {
             | Cmd::ApproveRequest
             | Cmd::DenyRequest
             | Cmd::CopyLastCommand
+            | Cmd::CopyLastReply
             | Cmd::StepMessage { .. }
             | Cmd::ToggleSteps
             | Cmd::ForkSession
@@ -622,7 +646,8 @@ impl Shell {
             Cmd::NewAgentIn => self.open_chooser(chooser::Mode::Projects(Opens::Agent), window, cx),
             Cmd::ChooseWindow => self.open_chooser(chooser::Mode::Windows, window, cx),
             Cmd::SwitchProject => self.open_chooser(chooser::Mode::Switch, window, cx),
-            Cmd::Navigate { forward } => self.navigate(forward, cx),
+            Cmd::Navigate { forward } => self.navigate(forward, false, cx),
+            Cmd::NavigateAgents { forward } => self.navigate(forward, true, cx),
             Cmd::LastProfile => {
                 if self.switcher.is_none()
                     && let Some(profile) = self.last_profile().map(str::to_owned)
@@ -650,7 +675,8 @@ impl Shell {
                     self.reveal_line(selection, cx);
                 }
             }
-            Cmd::NextAttention => self.next_attention(None, cx),
+            Cmd::NextAttention => self.next_attention(None, true, cx),
+            Cmd::PrevAttention => self.next_attention(None, false, cx),
             Cmd::ClosePane | Cmd::CloseTerminal if self.loose.is_some() => {
                 // A shell outside every worktree closes; an agent there
                 // has no pane to close.
@@ -805,7 +831,12 @@ impl Shell {
                     );
                 }
             }
-            Cmd::Split { agent, axis } => {
+            Cmd::Split { .. } | Cmd::SplitBefore(_) => {
+                let (agent, axis, side) = match cmd {
+                    Cmd::Split { agent, axis } => (agent, axis, Side::After),
+                    Cmd::SplitBefore(axis) => (false, axis, Side::Before),
+                    _ => return,
+                };
                 let resource = if agent {
                     PlaceResource::Agent {
                         cwd: None,
@@ -824,7 +855,7 @@ impl Shell {
                             window: id,
                             pane,
                             axis,
-                            side: Side::After,
+                            side,
                         },
                     },
                     cx,
@@ -990,11 +1021,16 @@ impl Shell {
         self.selected().map(|shown| self.model.shown_as(shown))
     }
 
-    /// Shows the next agent that needs the user, as a click on its line
-    /// does; with a `rank`, the next of those of that rank.
-    pub(super) fn next_attention(&mut self, rank: Option<AttentionRank>, cx: &mut Context<Self>) {
+    /// Shows the next agent that needs the user, or the one before, as a
+    /// click on its line does; with a `rank`, the next of those of that rank.
+    pub(super) fn next_attention(
+        &mut self,
+        rank: Option<AttentionRank>,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) {
         if crate::hosts::HostRegistry::try_global(cx).is_some_and(|r| r.read(cx).is_multi_host()) {
-            cx.emit(super::WindowEvent::NextAttention(rank));
+            cx.emit(super::WindowEvent::NextAttention { rank, forward });
             return;
         }
         let shown = self.visited();
@@ -1002,7 +1038,10 @@ impl Shell {
         // is kept.
         let mut cursor = self.traversal.take();
         let keys = (self.attention_keys()).filter(|key| rank.is_none_or(|r| key.rank() == r));
-        let step = traversal::step(&mut cursor, keys, shown);
+        let step = match forward {
+            true => traversal::step(&mut cursor, keys, shown),
+            false => traversal::step_back(&mut cursor, keys, shown),
+        };
         match step {
             Step::Empty => self.hint(super::commands::NOTHING_NEEDS_YOU, cx),
             Step::Stay => {}

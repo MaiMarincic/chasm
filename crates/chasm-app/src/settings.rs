@@ -385,6 +385,16 @@ const APPEARANCE: &[Group] = &[Group {
     ],
 }];
 
+const KEYS: &[Group] = &[Group {
+    title: None,
+    rows: &[row(
+        chasm_config::keys::MODAL,
+        "Normal and insert modes",
+        "As in Vim. In normal mode plain keys move around and run commands, and ? lists them. Press i to type and Ctrl+; to go back.",
+        SWITCH,
+    )],
+}];
+
 const STATUS_BAR: &[Group] = &[Group {
     title: None,
     rows: &[row(
@@ -720,6 +730,7 @@ impl Section {
             Self::Terminal => TERMINAL,
             Self::Devices => DEVICES,
             Self::Sidebar => SIDEBAR,
+            Self::Keys => KEYS,
             _ => &[],
         }
     }
@@ -737,7 +748,8 @@ impl Section {
             Self::Profiles => under(&["profiles"]),
             // The built-in bindings are Show keys' to list.
             Self::Keys => {
-                key == "keys.prefix_key" || (under(&["keys."]) && setting.source != Source::Default)
+                let bound = under(&["keys."]) && setting.source != Source::Default;
+                key == "keys.prefix_key" || (bound && key != chasm_config::keys::MODAL)
             }
             Self::Commands => under(&["scripts.", "popups.", "popup_sizes."]),
             Self::Projects => {
@@ -1560,7 +1572,8 @@ impl SettingsPage {
             .children(groups)
             .when(
                 // Servers aren't kept in the config file.
-                section.groups().is_empty() && section != Section::Servers,
+                (section.groups().is_empty() && section != Section::Servers)
+                    || section == Section::Keys,
                 |d| d.child(self.listed(config, cx)),
             )
     }

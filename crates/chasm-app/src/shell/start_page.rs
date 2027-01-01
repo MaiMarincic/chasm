@@ -142,6 +142,7 @@ impl Shell {
         let under = (state.connection(), self.profile.clone());
         if self.start_page.under.as_ref() != Some(&under) {
             self.start_page.under = Some(under.clone());
+            self.nothing_to_type_into(cx);
             self.ask_start_page(under, cx);
         }
     }

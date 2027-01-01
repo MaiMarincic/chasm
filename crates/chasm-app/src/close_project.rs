@@ -1,6 +1,7 @@
 //! The sheet that asks before a project is closed that has an agent at
 //! work or waiting on the user, or a shell running a command: what closing
-//! ends, and that the sessions stay in History.
+//! ends, and that the sessions stay in History. It asks before a worktree
+//! is closed too, whatever that has open.
 
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, Window, actions, div,
@@ -36,6 +37,8 @@ pub struct CloseProject {
     ends: Vec<String>,
     /// How many automations of the project go on without it.
     automations: usize,
+    /// It is a worktree that is closed, whose folder stays.
+    worktree: bool,
     focus: FocusHandle,
 }
 
@@ -70,8 +73,15 @@ impl CloseProject {
             host_suffix: None,
             ends,
             automations: 0,
+            worktree: false,
             focus,
         }
+    }
+
+    /// The sheet of a worktree named `name` instead.
+    pub fn of_worktree(mut self) -> Self {
+        self.worktree = true;
+        self
     }
 
     pub fn with_automations(mut self, automations: usize) -> Self {
@@ -87,6 +97,13 @@ impl CloseProject {
 
 impl Render for CloseProject {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (confirm, stays) = match self.worktree {
+            true => (
+                "Close worktree",
+                "Its folder and branch stay, and its sessions in History.",
+            ),
+            false => ("Close project", "Its sessions stay in History."),
+        };
         let buttons = div()
             .flex()
             .gap(px(8.))
@@ -102,7 +119,7 @@ impl Render for CloseProject {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseEvent::Dismissed))),
             )
             .child(
-                button("close-project-confirm", "Close project", Look::Danger)
+                button("close-project-confirm", confirm, Look::Danger)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseEvent::Confirmed))),
             );
         sheet(
@@ -129,7 +146,7 @@ impl Render for CloseProject {
                         .gap(px(4.))
                         .children(self.ends.iter().map(|l| note(l, style::text2()))),
                 )
-                .child(note("Its sessions stay in History.", style::muted()))
+                .child(note(stays, style::muted()))
                 .children(automations_go_on(self.automations).map(|t| note(&t, style::muted()))),
             buttons,
         )

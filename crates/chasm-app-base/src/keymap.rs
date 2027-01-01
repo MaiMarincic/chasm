@@ -86,6 +86,9 @@ pub enum Step {
 /// The keys of the window.
 #[derive(Clone, Debug)]
 pub struct Keymap {
+    /// The window has a normal and an insert mode: [`Self::step`] has
+    /// normal mode's keys, and the prefix key leaves insert mode.
+    pub modal: bool,
     /// The key that arms the prefix, as written; `None` without a prefix.
     pub prefix_key: Option<String>,
     prefix: Vec<Entry>,
@@ -189,6 +192,7 @@ impl Keymap {
             _ => 2,
         });
         Self {
+            modal: config.keys.modal,
             prefix_key: config.keys.prefix_key.clone(),
             prefix,
             defaults: config.keys.default_prefix(),
@@ -344,12 +348,31 @@ impl Keymap {
     }
 
     pub fn direct_command(&self, keystroke: &Keystroke) -> Option<Cmd> {
-        self.direct.iter().find_map(|(key, cmd, _)| {
-            let stroke = Keystroke::parse_with_os(key, KEY_OS).ok()?;
-            keystroke
-                .should_match(&KeybindingKeystroke::from_keystroke(stroke))
-                .then_some(*cmd)
-        })
+        self.direct_key(keystroke).map(|key| key.cmd)
+    }
+
+    /// The binding `keystroke` has without the prefix.
+    pub fn direct_key(&self, keystroke: &Keystroke) -> Option<DirectKey<'_>> {
+        (self.direct.iter())
+            .find(|(key, _, _)| is_key(keystroke, key))
+            .map(|(key, cmd, line)| DirectKey {
+                key,
+                cmd: *cmd,
+                from_file: line.is_some(),
+            })
+    }
+
+    /// What `keystroke` does in the composer, by its name in the config
+    /// file.
+    pub fn composer_command(&self, keystroke: &Keystroke) -> Option<&'static str> {
+        (self.composer.iter())
+            .find(|(key, _)| is_key(keystroke, key))
+            .and_then(|(_, name)| *name)
+    }
+
+    /// Whether `keystroke` is the prefix key.
+    pub fn is_prefix(&self, keystroke: &Keystroke) -> bool {
+        (self.prefix_key.as_deref()).is_some_and(|key| is_key(keystroke, key))
     }
 
     /// How a key that runs `cmd` is shown in a hint: the first direct
@@ -377,7 +400,11 @@ impl Keymap {
     fn prefixed(&self, cmd: Cmd) -> Option<String> {
         let prefix = self.prefix_key.as_deref()?;
         let key = self.keys_of(cmd).next()?;
-        Some(format!("{} {}", display_key(prefix), display_key(key)))
+        // Normal mode takes the key by itself.
+        Some(match self.modal {
+            true => display_key(key),
+            false => format!("{} {}", display_key(prefix), display_key(key)),
+        })
     }
 
     fn composer_key(&self, name: &str) -> Option<&str> {
@@ -496,6 +523,22 @@ impl Keymap {
     }
 }
 
+/// A key that runs a command without the prefix.
+#[derive(Clone, Copy, Debug)]
+pub struct DirectKey<'a> {
+    /// The key as written.
+    pub key: &'a str,
+    pub cmd: Cmd,
+    /// The config file binds it, rather than Chasm.
+    pub from_file: bool,
+}
+
+/// Whether `keystroke` is the key written `key`, matched as a binding is.
+pub fn is_key(keystroke: &Keystroke, key: &str) -> bool {
+    Keystroke::parse_with_os(key, KEY_OS)
+        .is_ok_and(|k| keystroke.should_match(&KeybindingKeystroke::from_keystroke(k)))
+}
+
 /// The built-in keys `keys` overrides, with what the file made of each.
 fn lost_keys(keys: &chasm_config::Keys) -> Vec<(&'static str, Lost)> {
     let mut out = Vec::new();
@@ -554,6 +597,38 @@ impl Cmd {
         )
     }
 
+    /// Whether normal mode's first key stays on after it, for more of its
+    /// kind: it sizes something, a step at a press.
+    pub fn sizes(self) -> bool {
+        matches!(self, Cmd::Resize(_) | Cmd::SizeSidebar { .. })
+    }
+
+    /// Whether its key held down in normal mode runs it again and again. It
+    /// steps or scrolls, so one too many is undone by going back.
+    pub fn repeats_held(self) -> bool {
+        self.sizes()
+            || matches!(
+                self,
+                Cmd::StepTab { .. }
+                    | Cmd::StepLine { .. }
+                    | Cmd::StepWorktree { .. }
+                    | Cmd::StepAgent { .. }
+                    | Cmd::Navigate { .. }
+                    | Cmd::NavigateAgents { .. }
+                    | Cmd::NextAttention
+                    | Cmd::PrevAttention
+                    | Cmd::Focus(_)
+                    | Cmd::Cycle { .. }
+                    | Cmd::HalfPage { .. }
+                    | Cmd::TerminalScroll(_)
+                    | Cmd::StepMessage { .. }
+                    | Cmd::FindNext
+                    | Cmd::FindPrev
+                    | Cmd::TextLarger
+                    | Cmd::TextSmaller
+            )
+    }
+
     /// The command a config file names, if it is one.
     pub fn from_name(name: &str) -> Option<Cmd> {
         use Cmd::*;
@@ -571,6 +646,28 @@ impl Cmd {
         }
         let split = |agent, axis| Split { agent, axis };
         Some(match name {
+            "insert-mode" => InsertMode,
+            "split-left" => SplitBefore(Axis::LeftRight),
+            "split-up" => SplitBefore(Axis::TopBottom),
+            "next-worktree" => StepWorktree { forward: true },
+            "prev-worktree" => StepWorktree { forward: false },
+            "next-agent" => StepAgent { forward: true },
+            "prev-agent" => StepAgent { forward: false },
+            "prev-attention" => PrevAttention,
+            "choose-agent-in-need" => ChooseAgentInNeed,
+            "navigate-back-agent" => NavigateAgents { forward: false },
+            "navigate-forward-agent" => NavigateAgents { forward: true },
+            "next-machine" => StepMachine { forward: true },
+            "prev-machine" => StepMachine { forward: false },
+            "half-page-up" => HalfPage { down: false },
+            "half-page-down" => HalfPage { down: true },
+            "widen-sidebar" => SizeSidebar { wider: true },
+            "narrow-sidebar" => SizeSidebar { wider: false },
+            "show-all-projects" => ShowAllProjects,
+            "copy-folder" => CopyFolder,
+            "copy-last-reply" => CopyLastReply,
+            "close-worktree" => CloseWorktree,
+            "quit" => Quit,
             "new-shell-tab" => NewShellTab,
             "new-shell-in" => NewShellIn,
             "open-project" => OpenProject,
@@ -912,6 +1009,37 @@ mod tests {
         assert_eq!(keymap.command(&ks("alt-j")), None);
         let plain = configured("keys:\n  prefix_key: ctrl-g\n");
         assert_eq!(plain.command(&ks("ctrl-shift-j")), None);
+    }
+
+    #[test]
+    fn normal_modes_keys_are_shown_and_run_without_the_prefix() {
+        let keymap = configured("keys:\n  modal: true\n  direct:\n    cmd-alt-z: find\n");
+        assert!(keymap.modal);
+        assert!(keymap.is_prefix(&ks("ctrl-;")));
+        assert!(!keymap.is_prefix(&ks(";")));
+        assert_eq!(keymap.command(&ks("e")), Some(Cmd::ToggleSidebar));
+        assert_eq!(keymap.command(&ks("shift-q")), Some(Cmd::Quit));
+        assert_eq!(keymap.command(&ks("q")), None);
+        let Step::Leader(r) = keymap.step(None, &ks("r")) else {
+            panic!("r leads")
+        };
+        let after = |key: &'static str| keymap.step(Some(&r), &ks(key));
+        assert_eq!(after("h"), Step::Run(Cmd::Resize(Direction::Left)));
+        assert_eq!(after("shift-h"), Step::Run(Cmd::Swap(Direction::Left)));
+        assert_eq!(after("d"), Step::None);
+        assert_eq!(
+            keymap
+                .shortcut(Cmd::StepWorktree { forward: true })
+                .as_deref(),
+            Some("j")
+        );
+        // Only the file's own keys win over the modes.
+        let own = keymap.direct_key(&ks("cmd-alt-z")).unwrap();
+        assert_eq!((own.cmd, own.from_file), (Cmd::Find, true));
+        let built_in = chasm_config::DEFAULT_DIRECT[0].0;
+        assert!(!keymap.direct_key(&ks(built_in)).unwrap().from_file);
+        assert_eq!(keymap.composer_command(&ks("enter")), Some("steer"));
+        assert_eq!(keymap.composer_command(&ks("x")), None);
     }
 
     /// The keymap of a config file.

@@ -11,6 +11,10 @@ impl Shell {
         if self.prefix_blocked() {
             return;
         }
+        // It leaves insert mode instead.
+        if self.keymap.modal {
+            return self.leave_insert(cx);
+        }
         self.prefix.arm(window.focused(cx));
         self.armed_over = self.leaf_in_view();
         window.focus(&self.prefix.focus, cx);
@@ -205,9 +209,13 @@ impl Shell {
         // The list of every key takes no key but the ones that close it.
         if self.prefix.viewing_keys() {
             let key = &event.keystroke;
-            let closes = key.key == "escape"
+            let closes = self.keymap.modal
+                || key.key == "escape"
                 || self.keymap.direct_command(key) == Some(prefix::Cmd::ShowKeys);
             if closes && !event.is_held {
+                if self.keymap.modal {
+                    self.prefix.held = Some(Held::new(&key.key, window.modifiers()));
+                }
                 self.cancel_prefix(window, cx);
             }
             return;

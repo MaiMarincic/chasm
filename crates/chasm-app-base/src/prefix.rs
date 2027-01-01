@@ -42,6 +42,48 @@ actions!(
 /// active tab and that tab's selected pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
+    /// Types into what has the keys again: insert mode, of `keys.modal`.
+    InsertMode,
+    /// A new shell left of the selected pane, or above it.
+    SplitBefore(Axis),
+    /// The next or previous worktree in the sidebar's order, wrapping.
+    StepWorktree {
+        forward: bool,
+    },
+    /// The next or previous agent in the sidebar's order, wrapping.
+    StepAgent {
+        forward: bool,
+    },
+    /// The agent before this one of those that need the user, wrapping.
+    PrevAttention,
+    /// Picks one of the agents, those that need the user first.
+    ChooseAgentInNeed,
+    /// Retraces visits to chats alone.
+    NavigateAgents {
+        forward: bool,
+    },
+    /// The next or previous machine, as it was left, wrapping.
+    StepMachine {
+        forward: bool,
+    },
+    /// Scrolls the chat, or the terminal that has the keys, half a page.
+    HalfPage {
+        down: bool,
+    },
+    /// Widens the sidebar a step, or narrows it.
+    SizeSidebar {
+        wider: bool,
+    },
+    /// Lists every project in the sidebar again.
+    ShowAllProjects,
+    /// Copies the folder the selected pane is in.
+    CopyFolder,
+    /// Copies the agent's last reply.
+    CopyLastReply,
+    /// Asks to close what the selected worktree has open.
+    CloseWorktree,
+    /// Quits the app; the agents and shells go on.
+    Quit,
     /// A new shell tab in this worktree.
     NewShellTab,
     /// A new shell tab in a worktree picked from a list.
@@ -729,6 +771,184 @@ const DIRECT_GROUPS: &[(&str, &[Row])] = &[
     ),
 ];
 
+/// How normal mode's keys that select a pane show.
+const FOCUS_KEYS: &[&str] = &[if cfg!(target_os = "macos") {
+    "⌃HJKL"
+} else {
+    "Ctrl+HJKL"
+}];
+
+/// The card's groups of normal mode's keys, in [`GROUPS`]' place while
+/// `keys.modal` is on.
+const NORMAL_GROUPS: &[(&str, &[Row])] = &[
+    (
+        "Move",
+        &[
+            row(
+                &["next-worktree", "prev-worktree"],
+                &[],
+                "next / previous worktree",
+            ),
+            row(&["next-agent", "prev-agent"], &[], "next / previous agent"),
+            row(
+                &["next-attention", "prev-attention"],
+                &[],
+                "next / previous agent that needs you",
+            ),
+            row(
+                &["navigate-back", "navigate-forward"],
+                &[],
+                "back / forward",
+            ),
+            row(
+                &["navigate-back-agent", "navigate-forward-agent"],
+                &[],
+                "back / forward, agents only",
+            ),
+            row(&["prev-tab", "next-tab"], &[], "previous / next window").needs(Needs::Windows),
+            row(
+                &[
+                    "tab-1", "tab-2", "tab-3", "tab-4", "tab-5", "tab-6", "tab-7", "tab-8", "tab-9",
+                ],
+                &["1–9"],
+                "window by number",
+            )
+            .needs(Needs::Windows),
+            row(
+                &["focus-left", "focus-down", "focus-up", "focus-right"],
+                FOCUS_KEYS,
+                "focus pane",
+            )
+            .needs(Needs::Panes),
+            row(
+                &["prev-machine", "next-machine"],
+                &[],
+                "previous / next machine",
+            ),
+            row(
+                &["half-page-up", "half-page-down"],
+                &[],
+                "scroll half a page",
+            ),
+        ],
+    ),
+    (
+        "Find",
+        &[
+            row(&["command-palette"], &[], "commands"),
+            row(&["choose-window"], &[], "choose a window…"),
+            row(&["choose-agent-in-need"], &[], "agents, most urgent first…"),
+            row(&["switch-project"], &[], "switch project…"),
+            row(&["find"], &[], "find in the pane"),
+            row(&["toggle-focus"], &[], "focus on this project"),
+            row(&["show-all-projects"], &[], "show every project"),
+        ],
+    ),
+    (
+        "Add and close",
+        &[
+            row(&["open-project"], &[], "open project…"),
+            row(&["new-worktree"], &[], "new worktree"),
+            row(&["new-shell-tab"], &[], "shell window"),
+            row(&["new-agent-tab"], &[], "agent window"),
+            row(
+                &["split-left", "split-down", "split-up", "split-right"],
+                &["a hjkl"],
+                "split left / down / up / right",
+            ),
+            row(
+                &["approve-request", "deny-request"],
+                &[],
+                "allow / deny the request",
+            ),
+            row(&["close-pane"], &[], "close pane").needs(Needs::Closes),
+            row(&["close-tab"], &[], "close window"),
+            row(&["close-worktree"], &[], "close worktree…"),
+            row(&["remove-worktree"], &[], "remove worktree…"),
+        ],
+    ),
+    (
+        "Arrange and copy",
+        &[
+            row(&["insert-mode"], &[], "insert mode"),
+            row(
+                &["resize-left", "resize-down", "resize-up", "resize-right"],
+                &["r hjkl"],
+                "resize",
+            )
+            .needs(Needs::Panes),
+            row(
+                &["swap-left", "swap-down", "swap-up", "swap-right"],
+                &["r HJKL"],
+                "move pane",
+            )
+            .needs(Needs::Panes),
+            row(
+                &["widen-sidebar", "narrow-sidebar"],
+                &[],
+                "sidebar wider / narrower",
+            ),
+            row(&["rename-tab"], &[], "rename window"),
+            row(&["rename-session"], &[], "rename session"),
+            row(&["toggle-zoom"], &[], "zoom").needs(Needs::Zoom),
+            row(&["toggle-sidebar"], &[], "show / hide sidebar"),
+            row(&["copy-session-link"], &[], "copy session link"),
+            row(&["copy-folder"], &[], "copy folder"),
+            row(&["copy-last-reply"], &[], "copy last reply"),
+            row(&["show-settings"], &[], "settings"),
+            row(&["quit"], &[], "quit"),
+        ],
+    ),
+];
+
+/// [`AFTER`] of normal mode's keys, while `keys.modal` is on.
+const NORMAL_AFTER: &[Row] = &[
+    row(&["choose-window"], &[], "windows"),
+    row(&["choose-agent-in-need"], &[], "agents"),
+    row(&["open-project"], &[], "projects"),
+    row(&["switch-project"], &[], "recent"),
+    row(&["command-palette"], &[], "commands"),
+    row(&["toggle-focus"], &[], "this project"),
+    row(&["show-all-projects"], &[], "every project"),
+    row(&["new-worktree"], &[], "worktree"),
+    row(&["new-shell-tab"], &[], "shell"),
+    row(&["new-agent-tab"], &[], "agent"),
+    row(
+        &["split-left", "split-down", "split-up", "split-right"],
+        &["h", "j", "k", "l"],
+        "split",
+    ),
+    row(
+        &["approve-request", "deny-request"],
+        &[],
+        "allow / deny the request",
+    ),
+    row(&["close-pane"], &[], "pane"),
+    row(&["close-tab"], &[], "window"),
+    row(&["close-worktree"], &[], "worktree"),
+    row(&["remove-worktree"], &[], "worktree and its folder"),
+    row(&["copy-session-link"], &[], "session link"),
+    row(&["copy-folder"], &[], "folder"),
+    row(&["copy-last-reply"], &[], "last reply"),
+    row(
+        &["resize-left", "resize-down", "resize-up", "resize-right"],
+        &["h", "j", "k", "l"],
+        "resize",
+    ),
+    row(
+        &["swap-left", "swap-down", "swap-up", "swap-right"],
+        &["H", "J", "K", "L"],
+        "move pane",
+    ),
+    row(
+        &["widen-sidebar", "narrow-sidebar"],
+        &[],
+        "sidebar wider / narrower",
+    ),
+    row(&["rename-tab"], &[], "rename window"),
+    row(&["rename-session"], &[], "rename session"),
+];
+
 /// What the strip says of the keys after a sequence's first, by the
 /// commands they run; `labels` are how the built-in ones show, grouped.
 /// A key after it that runs none of these shows its command's name.
@@ -972,7 +1192,8 @@ fn groups(
     popups: &BTreeMap<String, chasm_config::Popup>,
     here: &Here,
 ) -> Vec<(&'static str, Vec<Line>)> {
-    let mut out: Vec<(&'static str, Vec<Line>)> = (GROUPS.iter())
+    let rows = if keymap.modal { NORMAL_GROUPS } else { GROUPS };
+    let mut out: Vec<(&'static str, Vec<Line>)> = (rows.iter())
         .map(|(name, rows)| {
             let lines = lines_of(rows, here, |r| shown(r.commands, r.labels, r.also, keymap));
             (*name, lines)
@@ -1291,7 +1512,7 @@ pub fn strip(keymap: &Keymap, over: Over, card: bool, leader: Option<&Leader>) -
 
 /// The strip after a sequence's first key: what it is, then each key that
 /// may follow and what it does.
-fn leader_strip(keymap: &Keymap, leader: &Leader) -> Div {
+pub fn leader_strip(keymap: &Keymap, leader: &Leader) -> Div {
     let (title, entries, end) = after_leader(keymap, leader);
     bar()
         .child(strip_cell(title))
@@ -1320,7 +1541,7 @@ fn after_leader(
     let defaults: Vec<(&str, &str)> = keymap.defaults_after(leader).collect();
     let mut covered: Vec<Cmd> = Vec::new();
     let mut entries = Vec::new();
-    for row in AFTER {
+    for row in if keymap.modal { NORMAL_AFTER } else { AFTER } {
         let cmds: Vec<Cmd> = (row.commands.iter())
             .filter_map(|n| Cmd::from_name(n))
             .collect();
@@ -1358,6 +1579,8 @@ fn after_leader(
         })
     {
         "Move".into()
+    } else if keymap.modal {
+        crate::keymap::display_key(&leader.key).into()
     } else {
         format!("{prefix} {}", crate::keymap::display_key(&leader.key)).into()
     };
@@ -1539,7 +1762,7 @@ pub fn card(
 
 /// The card `show-keys` opens: the keys that run without the prefix,
 /// grouped, then, when there is a prefix, its keys, under a title that
-/// names it.
+/// names it. With `keys.modal`, normal mode's keys come first.
 pub fn keys_card(
     keymap: &Keymap,
     popups: &BTreeMap<String, chasm_config::Popup>,
@@ -1554,7 +1777,16 @@ pub fn keys_card(
         title: (!prefixed.is_empty()).then(|| band_title("Shortcuts", None, cx)),
         groups: direct_groups(keymap, popups, here),
     }];
-    if !prefixed.is_empty() {
+    if !prefixed.is_empty() && keymap.modal {
+        let note = format!("{prefix} from insert mode, or Ctrl+Alt with the key");
+        bands.insert(
+            0,
+            Band {
+                title: Some(band_title("Normal mode", Some(note), cx)),
+                groups: prefixed,
+            },
+        );
+    } else if !prefixed.is_empty() {
         bands.push(Band {
             title: Some(band_title(
                 "Prefix keys",

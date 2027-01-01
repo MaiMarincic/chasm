@@ -43,6 +43,7 @@
           "interaction": {
             "scripts": { "dev": { "command": "chasm-dev", "title": "Dev server" } },
             "keys": {
+              "modal": false,
               "prefix_key": "ctrl-f",
               "prefix": {
                 "ctrl-f": { "Popup": { "name": "files", "args": "--zoxide" } },

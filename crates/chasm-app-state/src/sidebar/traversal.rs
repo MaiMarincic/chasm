@@ -111,6 +111,25 @@ pub fn step(
     keys: impl IntoIterator<Item = Key>,
     shown: Option<Selection>,
 ) -> Step {
+    step_either_way(cursor, keys, shown, true)
+}
+
+/// [`step`] the other way: the session before the cursor's, or before the
+/// shown one.
+pub fn step_back(
+    cursor: &mut Option<Cursor>,
+    keys: impl IntoIterator<Item = Key>,
+    shown: Option<Selection>,
+) -> Step {
+    step_either_way(cursor, keys, shown, false)
+}
+
+fn step_either_way(
+    cursor: &mut Option<Cursor>,
+    keys: impl IntoIterator<Item = Key>,
+    shown: Option<Selection>,
+    forward: bool,
+) -> Step {
     observe(cursor, shown);
     let mut keys: Vec<Key> = keys.into_iter().collect();
     keys.sort_unstable();
@@ -125,9 +144,14 @@ pub fn step(
     let anchor = (cursor.map(|c| c.at))
         .or_else(|| keys.iter().copied().find(|k| Some(k.opens()) == current));
     let other = |k: &&Key| Some(k.opens()) != current;
-    let next = anchor
-        .and_then(|a| keys.iter().filter(other).find(|k| **k > a))
-        .or_else(|| keys.iter().find(other));
+    let next = match forward {
+        true => anchor
+            .and_then(|a| keys.iter().filter(other).find(|k| **k > a))
+            .or_else(|| keys.iter().find(other)),
+        false => anchor
+            .and_then(|a| keys.iter().rev().filter(other).find(|k| **k < a))
+            .or_else(|| keys.iter().rev().find(other)),
+    };
     let Some(&next) = next else {
         return Step::Stay;
     };

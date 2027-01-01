@@ -1263,16 +1263,24 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let key = &event.keystroke;
-        if key.key != "escape"
-            || key.modifiers.modified()
-            || !self.setup_open_here()
-            || self.holds_focus()
+        if key.key == "escape"
+            && !key.modifiers.modified()
+            && !self.holds_focus()
+            && self.close_setup_here(cx)
         {
-            return;
+            cx.stop_propagation();
         }
-        self.setups.open = None;
-        cx.stop_propagation();
-        cx.notify();
+    }
+
+    /// Closes the panel of steps if it is open in the tab in view. Returns
+    /// whether it was.
+    pub(super) fn close_setup_here(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.setup_open_here();
+        if open {
+            self.setups.open = None;
+            cx.notify();
+        }
+        open
     }
 
     /// Whether the panel of steps is open in the tab in view: its

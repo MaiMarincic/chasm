@@ -9,7 +9,7 @@ use gpui::{App, Context, Point, Window, px};
 use super::chosen::ActsOn;
 use super::{OpenMenu, PendingSheet, Shell};
 use crate::actions::focus::FocusOp;
-use crate::chat::{ApprovalReply, ChatView, ComposerMenu, ReplyKeys};
+use crate::chat::{ApprovalReply, ChatView, ComposerMenu, ReplyKeys, Wanted};
 use crate::prefix::Cmd;
 use crate::sidebar::menu::{self, MenuCtx, MenuTarget, OpenIn};
 use crate::sidebar::model::AgentRow;
@@ -186,9 +186,10 @@ impl Shell {
                 Ok(chat) => (chat.read(cx).reply_blocked(reply_of(cmd), cx)).map(str::to_owned),
                 Err(e) => why(Err(e)),
             },
-            Cmd::CopyLastCommand | Cmd::StepMessage { .. } | Cmd::ToggleSteps => {
-                why(self.command_chat(cx).map(drop))
-            }
+            Cmd::CopyLastCommand
+            | Cmd::CopyLastReply
+            | Cmd::StepMessage { .. }
+            | Cmd::ToggleSteps => why(self.command_chat(cx).map(drop)),
             Cmd::ForkSession => match self.shown_chat(cx) {
                 Ok(_) if self.forking.is_some() => why(Err("A fork is on its way.")),
                 Ok(chat) => why(chat.read(cx).fork_point(cx).map(drop)),
@@ -306,9 +307,13 @@ impl Shell {
                     self.hint(why, cx);
                 }
             }
-            Cmd::CopyLastCommand => {
+            Cmd::CopyLastCommand | Cmd::CopyLastReply => {
+                let wanted = match cmd {
+                    Cmd::CopyLastReply => Wanted::Reply,
+                    _ => Wanted::Command,
+                };
                 if let Ok(chat) = self.command_chat(cx).cloned() {
-                    chat.update(cx, |chat, cx| chat.copy_last_command(cx));
+                    chat.update(cx, |chat, cx| chat.copy_last(wanted, cx));
                 }
             }
             Cmd::StepMessage { forward } => {

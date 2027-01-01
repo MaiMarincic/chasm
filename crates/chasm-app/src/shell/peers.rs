@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui::{App, Entity, WeakEntity};
 
 use super::Shell;
+use super::modal::Modes;
 use super::navigation::Navigation;
 use crate::hosts::{HostId, HostRegistry};
 use crate::status_bar::agents::Machine;
@@ -20,6 +21,9 @@ pub(super) struct Peers {
     /// Never borrowed while a shell is told to do something, as that may
     /// note a visit.
     pub navigation: RefCell<Navigation>,
+    /// Whether keys type or are commands, whichever machine shows. Never
+    /// borrowed while a shell runs a command, as that may change it.
+    pub modes: RefCell<Modes>,
 }
 
 impl Peers {

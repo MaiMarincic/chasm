@@ -404,6 +404,11 @@ impl Shell {
         cx.notify();
     }
 
+    /// Whether the list of an automation's runs is open, which has the keys.
+    pub(super) fn run_list_open(&self) -> bool {
+        self.automations.list.open.is_some()
+    }
+
     fn close_run_list(&mut self, cx: &mut Context<Self>) {
         if self.automations.list.open.take().is_some() {
             self.focus_selected = true;

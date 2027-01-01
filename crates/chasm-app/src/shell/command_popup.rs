@@ -238,6 +238,7 @@ impl Shell {
             })),
             start_grace: Some(self.popup_start_grace(cx)),
         });
+        self.popup_opened(cx);
         cx.notify();
     }
 

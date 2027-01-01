@@ -30,6 +30,12 @@
 //! The built-in bindings ([`DEFAULT_PREFIX`], [`DEFAULT_DIRECT`],
 //! [`DEFAULT_COMPOSER`], and the prefix key pressed again to send it on)
 //! are the base the file's entries merge over.
+//!
+//! With `modal: true` the window has a normal and an insert mode, as Vim
+//! has. In normal mode the keys after the prefix run without it, and the
+//! prefix key is what leaves insert mode: [`MODAL_PREFIX_KEY`] unless the
+//! file sets one. [`DEFAULT_NORMAL`] takes [`DEFAULT_PREFIX`]'s place, and
+//! the file's `prefix` entries merge over it the same way.
 
 use std::collections::BTreeMap;
 
@@ -54,7 +60,11 @@ pub enum KeyBinding {
 /// bindings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keys {
-    /// The key that arms the prefix. Defaults to [`DEFAULT_PREFIX_KEY`].
+    /// Whether the window has a normal and an insert mode.
+    #[serde(default)]
+    pub modal: bool,
+    /// The key that arms the prefix, or that leaves insert mode. Defaults
+    /// to [`DEFAULT_PREFIX_KEY`], or [`MODAL_PREFIX_KEY`] with `modal`.
     /// `None` when the file says `none`.
     pub prefix_key: Option<String>,
     /// `keys.prefix.<key>`: a key, or a sequence of two such as `a c`.
@@ -84,11 +94,17 @@ pub const RESTART_KEY: &str = if cfg!(not(target_os = "macos")) {
     "cmd-r"
 };
 
+/// The setting that turns normal and insert mode on.
+pub const MODAL: &str = "keys.modal";
+
 pub const DEFAULT_PREFIX_KEY: &str = "ctrl-f";
+/// What leaves insert mode while the file sets no `prefix_key`.
+pub const MODAL_PREFIX_KEY: &str = "ctrl-;";
 
 impl Default for Keys {
     fn default() -> Self {
         Self {
+            modal: false,
             prefix_key: Some(DEFAULT_PREFIX_KEY.to_owned()),
             prefix: BTreeMap::new(),
             direct: BTreeMap::new(),
@@ -114,11 +130,18 @@ impl Keys {
 
     /// The built-in keys after the prefix: [`DEFAULT_PREFIX`], then the
     /// prefix key itself, which sends it on. None while there is no prefix.
+    /// With `modal`, the built-in keys of normal mode: [`DEFAULT_NORMAL`].
     pub fn default_prefix(&self) -> Vec<(String, &'static str)> {
         let Some(prefix_key) = &self.prefix_key else {
             return Vec::new();
         };
         let prefix = canonical(prefix_key);
+        if self.modal {
+            return (DEFAULT_NORMAL.iter())
+                .filter(|(key, _)| canonical(key) != prefix)
+                .map(|(key, name)| ((*key).to_owned(), *name))
+                .collect();
+        }
         (DEFAULT_PREFIX.iter())
             .filter(|(key, _)| canonical(key) != prefix)
             .map(|(key, name)| ((*key).to_owned(), *name))
@@ -387,6 +410,28 @@ pub const COMMAND_NAMES: &[&str] = &[
     "inspect-device",
     "fold-device",
     "choose-device",
+    "insert-mode",
+    "next-worktree",
+    "prev-worktree",
+    "next-agent",
+    "prev-agent",
+    "prev-attention",
+    "navigate-back-agent",
+    "navigate-forward-agent",
+    "next-machine",
+    "prev-machine",
+    "choose-agent-in-need",
+    "split-left",
+    "split-up",
+    "half-page-up",
+    "half-page-down",
+    "widen-sidebar",
+    "narrow-sidebar",
+    "show-all-projects",
+    "copy-folder",
+    "copy-last-reply",
+    "close-worktree",
+    "quit",
 ];
 
 /// Whether the command `name` is one of the terminal that has the keys:
@@ -556,6 +601,87 @@ pub const DEFAULT_PREFIX: &[(&str, &str)] = &[
     ("ctrl-m", "merge-and-remove-worktree"),
     (":", "command-palette"),
     ("t", "select-theme"),
+];
+
+/// The keys of normal mode, and what each runs, while `modal` is on. Most
+/// are one key; a family's first key waits for the second: `s` finds, `g`
+/// says what the sidebar lists, `a` adds, `d` closes, `y` copies and `r`
+/// resizes, moves and renames. After a key of `r` that sizes something,
+/// `r` stays on for more.
+pub const DEFAULT_NORMAL: &[(&str, &str)] = &[
+    ("i", "insert-mode"),
+    ("space", "command-palette"),
+    (",", "show-settings"),
+    ("e", "toggle-sidebar"),
+    ("z", "toggle-zoom"),
+    ("/", "find"),
+    ("Q", "quit"),
+    ("1", "tab-1"),
+    ("2", "tab-2"),
+    ("3", "tab-3"),
+    ("4", "tab-4"),
+    ("5", "tab-5"),
+    ("6", "tab-6"),
+    ("7", "tab-7"),
+    ("8", "tab-8"),
+    ("9", "tab-9"),
+    ("[", "prev-tab"),
+    ("]", "next-tab"),
+    ("h", "navigate-back"),
+    ("l", "navigate-forward"),
+    ("H", "navigate-back-agent"),
+    ("L", "navigate-forward-agent"),
+    ("j", "next-worktree"),
+    ("k", "prev-worktree"),
+    ("J", "next-agent"),
+    ("K", "prev-agent"),
+    ("{", "prev-machine"),
+    ("}", "next-machine"),
+    ("n", "next-attention"),
+    ("p", "prev-attention"),
+    ("ctrl-h", "focus-left"),
+    ("ctrl-j", "focus-down"),
+    ("ctrl-k", "focus-up"),
+    ("ctrl-l", "focus-right"),
+    ("ctrl-u", "half-page-up"),
+    ("ctrl-d", "half-page-down"),
+    ("s a", "choose-window"),
+    ("s h", "choose-agent-in-need"),
+    ("s s", "open-project"),
+    ("s r", "switch-project"),
+    ("s k", "command-palette"),
+    ("g p", "toggle-focus"),
+    ("g a", "show-all-projects"),
+    ("a s", "open-project"),
+    ("a w", "new-worktree"),
+    ("a t", "new-shell-tab"),
+    ("a a", "new-agent-tab"),
+    ("a h", "split-left"),
+    ("a j", "split-down"),
+    ("a k", "split-up"),
+    ("a l", "split-right"),
+    // Of two keys, as what is typed in the wrong mode mustn't allow anything.
+    ("a y", "approve-request"),
+    ("a u", "deny-request"),
+    ("d d", "close-pane"),
+    ("d t", "close-tab"),
+    ("d w", "close-worktree"),
+    ("d x", "remove-worktree"),
+    ("y y", "copy-session-link"),
+    ("y f", "copy-folder"),
+    ("y r", "copy-last-reply"),
+    ("r h", "resize-left"),
+    ("r j", "resize-down"),
+    ("r k", "resize-up"),
+    ("r l", "resize-right"),
+    ("r e", "widen-sidebar"),
+    ("r E", "narrow-sidebar"),
+    ("r H", "swap-left"),
+    ("r J", "swap-down"),
+    ("r K", "swap-up"),
+    ("r L", "swap-right"),
+    ("r t", "rename-tab"),
+    ("r s", "rename-session"),
 ];
 
 /// Linux and Windows reserve these chords even in a terminal, but for the

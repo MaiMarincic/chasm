@@ -149,7 +149,7 @@ pub use activation::Mode;
 pub use approval_keys::SETTLE;
 pub use approval_keys::{ApprovalChanged, ApprovalReply, ReplyKeys};
 pub use commands::ComposerMenu;
-pub use last_command::CommandSought;
+pub use last_command::{CommandSought, Wanted};
 pub use markdown::parse_prompt;
 pub use rows::{
     Bubble, calls_sentence, ellipsis, fold_header, folded_prompt, prompt_bubble,

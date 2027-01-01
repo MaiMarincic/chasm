@@ -14,7 +14,7 @@ use crate::fixtures::live;
 use crate::fixtures::{project, session, worktree};
 
 /// Agents 0 and 1 beside a terminal, in panes 1 to 3; `selected` selected.
-fn layout(rev: u64, selected: u8, zoomed: bool) -> Vec<Row> {
+pub(super) fn layout(rev: u64, selected: u8, zoomed: bool) -> Vec<Row> {
     let at = WorktreeRef {
         project: ProjectId("p".into()),
         path: "/repo".into(),
@@ -121,7 +121,7 @@ pub(super) fn press(cx: &mut VisualTestContext, key: &'static str) {
 }
 
 /// The approvals answered, each with whether it was allowed.
-fn answers(cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+pub(super) fn answers(cx: &mut VisualTestContext) -> Vec<(String, bool)> {
     (acted(cx).into_iter())
         .filter_map(|(_, action)| match action {
             Action::Approve { request, .. } => Some((request.provider.to_string(), true)),

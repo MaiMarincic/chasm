@@ -262,6 +262,8 @@ pub struct StatusBar {
     leaving: Option<Task<()>>,
     /// Something covers the window, so no card opens.
     covered: bool,
+    /// Whether keys type, where the window has normal and insert mode.
+    insert: Option<bool>,
 }
 
 impl EventEmitter<Asked> for StatusBar {}
@@ -308,6 +310,7 @@ impl StatusBar {
             resting: None,
             leaving: None,
             covered: false,
+            insert: None,
         };
         bar.take_state(cx);
         bar
@@ -709,6 +712,11 @@ impl StatusBar {
         if covered {
             self.close();
         }
+    }
+
+    /// Names the window's mode, if it has modes, before a frame of it.
+    pub fn show_mode(&mut self, insert: Option<bool>) {
+        self.insert = insert;
     }
 
     /// Lays out what the bar shows in `bounds`, and the open card.
@@ -1352,9 +1360,35 @@ impl Render for StatusBar {
             .border_color(style::border())
             .bg(style::panel())
             .overflow_hidden()
-            .child(Strip(cx.entity()));
+            .flex()
+            .items_center()
+            .children(self.insert.map(mode))
+            .child(div().flex_1().min_w_0().h_full().child(Strip(cx.entity())));
         crate::titlebar::fit_corners(bar)
     }
+}
+
+/// The name of the window's mode, ahead of what the config lists. Normal
+/// mode, in which nothing is typed, stands out.
+fn mode(insert: bool) -> Div {
+    let (name, back, text) = match insert {
+        true => ("INSERT", style::wash(), style::text2()),
+        false => ("NORMAL", style::accent(), style::on_accent()),
+    };
+    div()
+        .debug_selector(move || format!("mode-{name}"))
+        .flex_none()
+        .ml(style::r(END))
+        .h(style::r(18.))
+        .px(style::r(7.))
+        .flex()
+        .items_center()
+        .rounded(style::radius::R4)
+        .bg(back)
+        .text_color(text)
+        .ty(style::ty::MICRO)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name)
 }
 
 /// What is in the bar: which of the items fit is known only once the bar is

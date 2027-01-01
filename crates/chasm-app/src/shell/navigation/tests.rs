@@ -234,7 +234,7 @@ fn navigation_keys_retrace_chats_and_terminals_across_projects(cx: &mut TestAppC
     step(cx, BACK, 2, true);
     publish(cx, 4, true);
     shell.read_with(cx, |shell, cx| {
-        assert!(shell.navigation_target(true, cx).is_none())
+        assert!(shell.navigation_target(true, false, cx).is_none())
     });
 }
 
@@ -255,8 +255,8 @@ fn repeated_back_steps_from_the_pending_target(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(BACK);
     publish(cx, 2, true);
     shell.read_with(cx, |shell, cx| {
-        assert!(shell.navigation_target(false, cx).is_none());
-        let (_, place) = shell.navigation_target(true, cx).unwrap();
+        assert!(shell.navigation_target(false, false, cx).is_none());
+        let (_, place) = shell.navigation_target(true, false, cx).unwrap();
         assert_eq!(placed(place).shows, Selection::Terminal(id(102)));
     });
     finish(
@@ -297,7 +297,7 @@ fn profile_jump_skips_the_profiles_initial_selection(cx: &mut TestAppContext) {
         assert_eq!(shell.selected(), Some(Selection::Terminal(id(102))));
         // Back returns to the chat the jump left, not to the chat the
         // profile showed before the terminal did.
-        let (_, to) = shell.navigation_target(false, cx).unwrap();
+        let (_, to) = shell.navigation_target(false, false, cx).unwrap();
         assert!(matches!(to, Destination::Place(p) if p.shows == Selection::Agent(id(3))));
     });
 }
@@ -419,15 +419,15 @@ fn back_and_forward_follow_a_profile_switch(cx: &mut TestAppContext) {
     step_across(cx, BACK, "home", 4, 2, true);
     shows(&shell, cx, "home", Selection::Terminal(id(102)));
     shell.read_with(cx, |shell, cx| {
-        let (_, to) = shell.navigation_target(false, cx).unwrap();
+        let (_, to) = shell.navigation_target(false, false, cx).unwrap();
         assert!(matches!(to, Destination::Place(p) if p.shows == Selection::Agent(id(1))));
-        let (_, to) = shell.navigation_target(true, cx).unwrap();
+        let (_, to) = shell.navigation_target(true, false, cx).unwrap();
         assert!(matches!(to, Destination::Profile(p) if p == "work"));
     });
     step_across(cx, FORWARD, "work", 3, 3, true);
     shows(&shell, cx, "work", Selection::Agent(id(3)));
     shell.read_with(cx, |shell, cx| {
-        assert!(shell.navigation_target(true, cx).is_none())
+        assert!(shell.navigation_target(true, false, cx).is_none())
     });
     step_across(cx, BACK, "home", 1, 2, true);
     step_in(cx, BACK, 1, true, Some("home"));
@@ -443,8 +443,8 @@ fn back_skips_a_pane_closed_in_the_profile_it_returns_to(cx: &mut TestAppContext
     step_across(cx, BACK, "home", 4, 1, false);
     shows(&shell, cx, "home", Selection::Agent(id(1)));
     shell.read_with(cx, |shell, cx| {
-        assert!(shell.navigation_target(false, cx).is_none());
-        let (_, to) = shell.navigation_target(true, cx).unwrap();
+        assert!(shell.navigation_target(false, false, cx).is_none());
+        let (_, to) = shell.navigation_target(true, false, cx).unwrap();
         assert!(matches!(to, Destination::Profile(p) if p == "work"));
     });
 }
@@ -498,7 +498,7 @@ fn back_after_cycling_panes_before_the_daemon_replies(cx: &mut TestAppContext) {
     ));
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.selected(), Some(Selection::Terminal(id(102))));
-        let (_, place) = shell.navigation_target(false, cx).unwrap();
+        let (_, place) = shell.navigation_target(false, false, cx).unwrap();
         assert_eq!(placed(place).shows, Selection::Agent(id(4)));
     });
 }
