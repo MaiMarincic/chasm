@@ -526,6 +526,7 @@ impl Shell {
         intent: AgentIntent,
         cx: &mut Context<Self>,
     ) {
+        self.insert_into_new(cx);
         let id = self.act_then(action.clone(), cx, Self::agent_started);
         let blank = matches!(&action, Action::NewSession { resume: None, .. });
         let chat = ChatAhead {

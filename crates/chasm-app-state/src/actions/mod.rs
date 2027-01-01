@@ -974,6 +974,19 @@ impl Actions {
         }
     }
 
+    /// [`Self::focus_group`] with an op for each session.
+    pub fn focus_each(
+        &mut self,
+        sessions: Vec<(SessionId, String, FocusOp)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.connected(cx) {
+            self.focus.group_each(sessions);
+            self.poll(cx);
+            cx.notify();
+        }
+    }
+
     /// Undoes the snooze or archive the toast offers, while it offers
     /// `undo`.
     pub fn undo(&mut self, undo: Undo, cx: &mut Context<Self>) {

@@ -120,6 +120,7 @@ impl Shell {
             command: None,
             start_grace: Some(self.popup_start_grace(cx)),
         });
+        self.popup_opened(cx);
         cx.notify();
     }
 
@@ -144,6 +145,7 @@ impl Shell {
         let Some(popup) = self.popup.take() else {
             return;
         };
+        self.popup_hidden(cx);
         if let Some(command) = &popup.command {
             self.end_command(command, cx);
         }

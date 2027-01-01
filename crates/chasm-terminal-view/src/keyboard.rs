@@ -55,6 +55,10 @@ pub enum Scroll {
     PageUp,
     /// A page down, less a row.
     PageDown,
+    /// Half a page up.
+    HalfUp,
+    /// Half a page down.
+    HalfDown,
     /// To the oldest line.
     Top,
     /// To the live screen.

@@ -46,6 +46,8 @@ pub(super) struct Navigation {
     /// Repeated keys step from the requested visit while chasmd catches
     /// up. Only landing on it commits the cursor.
     pending: Option<usize>,
+    /// It goes from agent to agent, past anything else visited.
+    agents_only: bool,
     /// The agents that were selected, the latest last.
     agents: Vec<(HostId, SessionId)>,
 }
@@ -200,6 +202,7 @@ impl Shell {
     pub(super) fn navigation_target(
         &self,
         forward: bool,
+        agents_only: bool,
         cx: &App,
     ) -> Option<(usize, Destination)> {
         let history = self.peers.navigation.borrow();
@@ -222,7 +225,9 @@ impl Shell {
         loop {
             at = if forward { at + 1 } else { at.checked_sub(1)? };
             let visit = history.entries.get(at)?;
-            if Some((&visit.host, visit.shows)) == current {
+            if Some((&visit.host, visit.shows)) == current
+                || agents_only && !matches!(visit.shows, Selection::Agent(_))
+            {
                 continue;
             }
             if let Some(to) = self.destination(visit, cx) {
@@ -294,8 +299,10 @@ impl Shell {
         (alive && theirs).then(|| Destination::Profile(profile.clone()))
     }
 
-    pub(super) fn navigate(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some((at, to)) = self.navigation_target(forward, cx) {
+    /// Goes back, or forward; with `agents_only` to an agent alone.
+    pub(super) fn navigate(&mut self, forward: bool, agents_only: bool, cx: &mut Context<Self>) {
+        self.peers.navigation.borrow_mut().agents_only = agents_only;
+        if let Some((at, to)) = self.navigation_target(forward, agents_only, cx) {
             self.navigate_to(at, forward, to, cx);
         }
     }
@@ -387,8 +394,9 @@ impl Shell {
     /// Steps on from the pending visit, which can't show. At the end of
     /// the history, returns to the last surviving visit.
     pub(super) fn navigate_past(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let agents_only = self.peers.navigation.borrow().agents_only;
         for direction in [forward, !forward] {
-            if let Some((at, to)) = self.navigation_target(direction, cx) {
+            if let Some((at, to)) = self.navigation_target(direction, agents_only, cx) {
                 return self.navigate_to(at, direction, to, cx);
             }
         }

@@ -39,6 +39,53 @@ If you prefer direct shortcuts only, you can disable the prefix key by setting `
 
 > **Terminal passthrough:** On macOS, direct shortcuts use `⌘` so they never conflict with terminal programs. On Linux and Windows, direct shortcuts use `Ctrl+Shift+…` (plus `Ctrl+Tab`, `Ctrl+PgUp/PgDn`, `Ctrl+±/0`, `Ctrl+Alt+Enter` while text is selected, `Ctrl+Alt+N`, `Ctrl+Alt+E` and `Ctrl+Alt+F` on Linux, and `Ctrl+Shift+F3` on Windows) so plain `Ctrl` and `Alt` chords go straight to your shell or editor. The one exception, `⌥PageUp` / `⌥PageDown` (`Alt+PageUp` / `Alt+PageDown`) for [moving between messages](#moving-between-messages), goes to the terminal while one has focus.
 
+## Normal and insert mode
+
+Chasm can have the two modes of Vim instead of a prefix key. Turn on **Settings → Keys → Normal and insert modes**, or set `keys.modal: true` in [Configuration](/configuration/). The status bar shows the mode.
+
+- **Normal mode**, which Chasm starts in: a key runs a command by itself. Nothing you type reaches the agent or the terminal.
+- **Insert mode:** keys type into the chat or terminal. Press `i` to enter it and `Ctrl+;` to leave it.
+
+Opening a tab, a split or a worktree enters insert mode. Sending a message that sets its agent to work returns to normal mode. In insert mode, `Ctrl+Alt` (`⌃⌥` on macOS) with a normal mode key runs that one command, `Alt+1`–`9` (`⌥1`–`9`) selects a tab, and `Ctrl+H/J/K/L` selects a pane, unless Vim runs in this one.
+
+| Action | Key |
+| --- | --- |
+| Next / previous worktree | `j` / `k` |
+| Next / previous agent | `J` / `K` |
+| Next / previous agent needing attention | `n` / `p` |
+| Back / forward | `h` / `l` |
+| Back / forward, agents only | `H` / `L` |
+| Previous / next tab, tab 1–9 | `[` / `]`, `1`–`9` |
+| Previous / next machine | `{` / `}` |
+| Focus pane (left/down/up/right) | `Ctrl+H/J/K/L` |
+| Scroll half a page up / down | `Ctrl+U` / `Ctrl+D` |
+| Command palette | `Space` or `s k` |
+| Find in pane | `/` |
+| Choose window, agent, project to open, recent project | `s a`, `s h`, `s s`, `s r` |
+| Show this project only / every project | `g p` / `g a` |
+| Open project, new worktree, shell tab, agent tab | `a s`, `a w`, `a t`, `a a` |
+| Split left / down / up / right | `a h` / `a j` / `a k` / `a l` |
+| Allow / deny an agent's approval request | `a y` / `a u` |
+| Close pane, tab, all a worktree has open | `d d`, `d t`, `d w` |
+| Remove worktree and its folder | `d x` |
+| Copy session link, folder, last reply | `y y`, `y f`, `y r` |
+| Resize pane (sticky) | `r h` / `r j` / `r k` / `r l` |
+| Move / swap pane | `r H` / `r J` / `r K` / `r L` |
+| Sidebar wider / narrower (sticky) | `r e` / `r E` |
+| Rename tab, session | `r t`, `r s` |
+| Zoom, show / hide sidebar, settings, quit | `z`, `e`, `,`, `Q` |
+| All normal mode keys | `?` |
+
+After the first key of a sequence, a strip lists the keys that may follow. `Esc` ends the sequence. In normal mode `Esc` never stops an agent: press `i` first.
+
+`d w` lists what it closes and asks first. It then archives the worktree's agents, also those at work, and closes its tabs and shells. The branch and its folder stay.
+
+Direct shortcuts work in both modes, except that on Linux and Windows `Ctrl+Alt` with a normal mode key runs that key's command, so `Ctrl+Alt+N` goes to the next agent needing attention. A shortcut you bind yourself wins over both. Pasting, cutting and sending a draft only work in insert mode.
+
+Sheets, menus, pickers, pages and the Changes panel keep their own keys in both modes. From the Changes panel, `Ctrl+H/J/K/L` or `Ctrl+;` goes back to the pane.
+
+Your `keys.prefix` bindings become normal mode keys and win over the ones above. Commands that only the prefix key runs by default, such as `next-layout`, have no normal mode key until you bind one.
+
 ## Panes and splits
 
 | Action | Prefix | macOS | Linux / Windows |
@@ -168,7 +215,7 @@ A few fast patterns for bouncing between chats and shells:
 
 ## Answering approval requests
 
-Press `<prefix> y` to allow a pending approval once, or `<prefix> u` to deny it. The card displays these hints on its buttons whenever they apply.
+Press `<prefix> y` to allow a pending approval once, or `<prefix> u` to deny it. In [normal mode](#normal-and-insert-mode) the keys are `a y` and `a u`. The card displays these hints on its buttons whenever they apply.
 
 - They target the agent in the selected pane. While a terminal is focused, they target the visible waiting agent if there's only one, keeping focus in the terminal.
 - With several requests open, they answer the first, then the next.

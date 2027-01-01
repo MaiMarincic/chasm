@@ -2031,9 +2031,13 @@ impl ChatView {
     /// took the key. Up leaves the end, so the transcript stops following
     /// it until the reader comes back down.
     pub(super) fn page_transcript(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
-        if self.editor.read(cx).overflows() {
-            return false;
-        }
+        !self.editor.read(cx).overflows() && self.scroll_transcript(PAGE, down, cx)
+    }
+
+    /// Scrolls the transcript `share` of its height down (`down`) or up, as
+    /// [`Self::page_transcript`] does, whatever the draft holds. Whether
+    /// there is one to scroll.
+    pub fn scroll_transcript(&mut self, share: f32, down: bool, cx: &mut Context<Self>) -> bool {
         let height = self.list.viewport_bounds().size.height;
         if height <= px(0.) {
             return false;
@@ -2044,7 +2048,7 @@ impl ChatView {
         let list = &self.list;
         let max = list.max_offset_for_scrollbar().y;
         let top = (-list.scroll_px_offset_for_scrollbar().y).min(max);
-        let step = height * PAGE;
+        let step = height * share;
         let to = if down { top + step } else { top - step };
         // At the end it follows again; anywhere above, it stays put.
         if to >= max - px(1.) {

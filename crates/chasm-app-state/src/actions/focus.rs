@@ -25,6 +25,8 @@ pub enum FocusOp {
     Snooze(SnoozeUntil),
     Wake,
     Archive,
+    /// Archives it whatever it is doing, as the user confirmed.
+    ArchiveNow,
     Restore,
     /// Marks its latest, completed turn unseen.
     MarkUnread,
@@ -52,6 +54,10 @@ impl FocusOp {
                 session,
                 force: false,
             },
+            Self::ArchiveNow => Action::Archive {
+                session,
+                force: true,
+            },
             Self::Restore => Action::Restore { session },
             Self::MarkUnread => Action::MarkUnread { session },
             Self::MarkRead => Action::MarkSeen {
@@ -69,14 +75,14 @@ impl FocusOp {
 
     /// Whether it waits for the draft to be saved.
     fn keeps_draft(self) -> bool {
-        matches!(self, Self::Snooze(_) | Self::Archive)
+        matches!(self, Self::Snooze(_) | Self::Archive | Self::ArchiveNow)
     }
 
     fn verb(self) -> &'static str {
         match self {
             Self::Snooze(_) => "snooze",
             Self::Wake => "wake",
-            Self::Archive => "archive",
+            Self::Archive | Self::ArchiveNow => "archive",
             Self::Restore => "restore",
             Self::MarkUnread => "mark unread",
             Self::MarkRead => "mark read",
@@ -169,7 +175,7 @@ impl FocusActions {
     /// of, each with the group it is part of.
     pub fn archiving(&self) -> impl Iterator<Item = (SessionId, Option<ActionId>)> + '_ {
         (self.pending.iter())
-            .filter(|(_, p)| p.op == FocusOp::Archive)
+            .filter(|(_, p)| matches!(p.op, FocusOp::Archive | FocusOp::ArchiveNow))
             .map(|(s, p)| (*s, p.batch))
     }
 
@@ -254,8 +260,13 @@ impl FocusActions {
     /// draft and keeps its own undo token; a snooze or archive offers one
     /// undo for every session it went through for, once all are answered.
     pub fn group(&mut self, sessions: Vec<(SessionId, String)>, op: FocusOp) {
+        self.group_each(sessions.into_iter().map(|(id, title)| (id, title, op)));
+    }
+
+    /// [`Self::group`] with an op for each session.
+    pub fn group_each(&mut self, sessions: impl IntoIterator<Item = (SessionId, String, FocusOp)>) {
         let batch = chasm_client::new_action_id();
-        for (session, title) in sessions {
+        for (session, title, op) in sessions {
             if self.start(session, title, op) {
                 self.pending.get_mut(&session).expect("started").batch = Some(batch);
             }
@@ -364,7 +375,7 @@ impl FocusActions {
             }
             // A blank tab's untouched session went instead: nothing to undo.
             (
-                FocusOp::Archive,
+                FocusOp::Archive | FocusOp::ArchiveNow,
                 ActResult::Done {
                     created: Some(Created::Discarded {}),
                     ..
@@ -372,7 +383,7 @@ impl FocusActions {
             ) => {
                 self.forget_undo(session, None);
             }
-            (FocusOp::Archive, ActResult::Done { .. }) => {
+            (FocusOp::Archive | FocusOp::ArchiveNow, ActResult::Done { .. }) => {
                 offered(self, offer(Undo::Archive(id)));
             }
             (FocusOp::Undo(undo), ActResult::Done { .. }) => {
@@ -409,7 +420,7 @@ impl FocusActions {
             // A blank tab's untouched session that closing its pane
             // discarded meanwhile.
             (
-                FocusOp::Archive,
+                FocusOp::Archive | FocusOp::ArchiveNow,
                 ActResult::Rejected {
                     reason: Rejection::NotFound {},
                 },

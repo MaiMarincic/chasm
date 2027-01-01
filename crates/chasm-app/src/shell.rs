@@ -79,9 +79,11 @@ mod menu_bar_tests;
 mod menu_command_tests;
 mod menu_commands;
 pub(crate) mod merge;
+mod modal;
 mod moving;
 mod multi_sidebar;
 mod navigation;
+mod normal_commands;
 mod open_branch;
 mod open_close;
 mod open_file;
@@ -395,6 +397,12 @@ enum PendingSheet {
     Cleanup(crate::cleanup::Scope),
     /// Deleting a past session from History.
     DeleteHistory(Hosted<Box<HistoryHit>>),
+    /// Closing what a worktree has open, after saying what that is.
+    CloseWorktree {
+        closing: normal_commands::WorktreeClosing,
+        name: String,
+        ends: Vec<String>,
+    },
     /// Closing `project`, after saying what that ends.
     CloseProject {
         project: ProjectId,
@@ -905,6 +913,8 @@ pub struct Shell {
     /// The sidebar is hidden, its width given to the main area; kept in
     /// the `display` beside the sizes.
     sidebar_hidden: bool,
+    /// How wide the user made the sidebar, which `sidebar_width` follows.
+    sidebar_size: sidebar::SidebarSize,
     /// The top edge of the tabs' column, across its width, as last
     /// painted; `None` while the changes panel covers it.
     main_edge: Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
@@ -1151,14 +1161,19 @@ impl Shell {
         // A key the prefix took doesn't repeat into what has focus now,
         // nor run what it's bound to there. Until it's released, its next
         // press is a repeat.
+        // Then normal and insert mode take theirs, before any binding or
+        // field hears of them.
         let this = cx.entity().downgrade();
-        let intercept = cx.intercept_keystrokes(move |event, _, cx| {
-            let held = this.upgrade().is_some_and(|this| {
-                let shell = this.read(cx);
-                shell.active_host
-                    && (shell.prefix.held.as_ref()).is_some_and(|h| h.is(&event.keystroke.key))
-            });
-            if held {
+        let own = window.window_handle().window_id();
+        let intercept = cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            let shell = this.read(cx);
+            let held = shell.active_host
+                && (shell.prefix.held.as_ref()).is_some_and(|h| h.is(&event.keystroke.key));
+            let here = window.window_handle().window_id() == own;
+            if held || here && this.update(cx, |this, cx| this.modal_key(event, window, cx)) {
                 cx.stop_propagation();
             }
         });
@@ -1450,6 +1465,7 @@ impl Shell {
             main_narrow: false,
             main_short: false,
             sidebar_hidden: false,
+            sidebar_size: sidebar::SidebarSize::default(),
             main_edge: Rc::default(),
             sidebar_rev: 0,
             project_icons: Default::default(),
@@ -1784,7 +1800,14 @@ impl Shell {
         let before = self.model.setups.clone();
         let model = self.scoped(reuse.then_some(&self.model));
         self.note_left_line(&model, cx);
-        self.model = model;
+        let old = std::mem::replace(&mut self.model, model);
+        self.note_started(
+            |id| {
+                (old.agent(id))
+                    .is_some_and(|a| a.status == chasm_protocol::SessionStatus::Working {})
+            },
+            cx,
+        );
         self.setups_changed(&before, cx);
         self.moves_model_changed(cx);
         self.jobs_model_changed(cx);
@@ -2369,6 +2392,7 @@ impl Shell {
                 self.browser_divider
                     .read_device_share(view.display.as_deref());
                 self.sidebar_hidden = sidebar::hidden_in(view.display.as_deref());
+                self.sidebar_size = sidebar::SidebarSize::read(view.display.as_deref());
                 self.sort_choice = sidebar::SortChoice::read(view.display.as_deref());
                 self.display_dirty = false;
             }
@@ -3158,7 +3182,7 @@ impl Shell {
             SidebarEvent::NextAttention(rank) => {
                 // Selecting a row while switching would ask to switch back.
                 if !self.switch_pending() && !(self.all.multi() && self.profile.is_none()) {
-                    self.next_attention(Some(rank), cx);
+                    self.next_attention(Some(rank), true, cx);
                 }
             }
             SidebarEvent::ToggleFocus => self.toggle_focus(cx),
@@ -3448,6 +3472,7 @@ impl Shell {
             .and_then(|blob| self.page_appearance.patch(Some(&blob)))
             .and_then(|blob| self.browser_divider.patch_device_share(Some(&blob)))
             .and_then(|blob| sidebar::patch_hidden(self.sidebar_hidden, Some(&blob)))
+            .and_then(|blob| self.sidebar_size.patch(Some(&blob)))
             .and_then(|blob| sidebar::SortChoice::patch(self.sort_choice, Some(&blob)))
         else {
             return;
@@ -3553,6 +3578,7 @@ impl Shell {
         self.notice = None;
         chat.update(cx, |chat, cx| chat.set_forking(at.clone(), cx));
         let action = Action::ForkSession { session, at };
+        self.insert_into_new(cx);
         let id = self.act_then(action, cx, Self::forked);
         self.forking = Some((id, chat.downgrade()));
         self.await_chat(Some(id), ChatAhead::of("Forking the chat…"), Spot::Tab, cx);
@@ -3567,6 +3593,7 @@ impl Shell {
         }
         self.notice = None;
         let action = Action::HandOver { session, to };
+        self.insert_into_new(cx);
         let id = self.act_then(action, cx, Self::handed_over);
         self.handing_over = Some(id);
         let says = format!("Handing over to {}…", crate::harness::short_name(to));
@@ -3873,6 +3900,7 @@ impl Shell {
             cx.notify();
             return;
         };
+        self.insert_into_new(cx);
         if let Some(chat) = self.selected_chat().cloned()
             && chat.update(cx, |chat, cx| chat.toggle_new_worktree(cx))
         {
@@ -4094,6 +4122,28 @@ impl Shell {
                     }
                     this.sheet = None;
                     this.focus_selected = true;
+                    cx.notify();
+                });
+                (view.into(), sub)
+            }
+            PendingSheet::CloseWorktree {
+                closing,
+                name,
+                ends,
+            } => {
+                let host_suffix = HostRegistry::try_global(cx)
+                    .and_then(|r| r.read(cx).host_suffix(self.host.id()));
+                let view = cx.new(|cx| {
+                    CloseProject::new(name, ends, window, cx)
+                        .of_worktree()
+                        .with_host_suffix(host_suffix)
+                });
+                let sub = cx.subscribe_in(&view, window, move |this, _, e: &CloseEvent, _, cx| {
+                    this.sheet = None;
+                    this.focus_selected = true;
+                    if matches!(e, CloseEvent::Confirmed) {
+                        this.close_worktree(closing.clone(), cx);
+                    }
                     cx.notify();
                 });
                 (view.into(), sub)
@@ -6484,7 +6534,19 @@ pub(crate) enum WindowEvent {
     StepLine {
         forward: bool,
     },
-    NextAttention(Option<chasm_protocol::AttentionRank>),
+    NextAttention {
+        rank: Option<chasm_protocol::AttentionRank>,
+        forward: bool,
+    },
+    StepWorktree {
+        forward: bool,
+    },
+    StepAgent {
+        forward: bool,
+    },
+    StepMachine {
+        forward: bool,
+    },
     SelectNumberedLine(u8),
     /// Switches to the past session's machine and acts on it there.
     ActOnPast(Hosted<crate::history::HistoryAct>),
@@ -6870,7 +6932,16 @@ impl Root {
     ) {
         match event {
             WindowEvent::StepLine { forward } => self.step_line_across_hosts(*forward, window, cx),
-            WindowEvent::NextAttention(rank) => self.next_attention_across_hosts(*rank, window, cx),
+            WindowEvent::NextAttention { rank, forward } => {
+                self.next_attention_across_hosts(*rank, *forward, window, cx)
+            }
+            WindowEvent::StepWorktree { forward } => {
+                self.step_worktree_across_hosts(*forward, window, cx)
+            }
+            WindowEvent::StepAgent { forward } => {
+                self.step_agent_across_hosts(*forward, window, cx)
+            }
+            WindowEvent::StepMachine { forward } => self.step_machine(*forward, window, cx),
             WindowEvent::SelectNumberedLine(number) => {
                 self.select_numbered_line_across_hosts(*number, window, cx)
             }
@@ -7524,7 +7595,7 @@ impl Root {
     ) {
         match event {
             SidebarEvent::NextAttention(rank) => {
-                self.next_attention_across_hosts(Some(rank), window, cx);
+                self.next_attention_across_hosts(Some(rank), true, window, cx);
             }
             other => self.handle_hosted_sidebar_event(self.active_host.clone(), other, window, cx),
         }
@@ -7625,6 +7696,7 @@ impl Root {
     pub(crate) fn next_attention_across_hosts(
         &mut self,
         rank: Option<chasm_protocol::AttentionRank>,
+        forward: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -7656,18 +7728,19 @@ impl Root {
         let in_view = self.active_shell().read(cx).visited();
         let active_host = self.active_host.clone();
         let next_ix = match current {
-            Some((cur_key, cur_host)) => candidates
+            Some((cur_key, cur_host)) if forward => candidates
                 .iter()
                 .position(|(k, h)| (k, h) > (cur_key, cur_host))
                 .unwrap_or(0),
+            Some((cur_key, cur_host)) => candidates
+                .iter()
+                .rposition(|(k, h)| (k, h) < (cur_key, cur_host))
+                .unwrap_or(candidates.len() - 1),
             None => {
                 let at = candidates
                     .iter()
                     .position(|(k, h)| h == &active_host && Some(k.opens()) == in_view);
-                match at {
-                    Some(i) => (i + 1) % candidates.len(),
-                    None => 0,
-                }
+                normal_commands::step_to(at, candidates.len(), forward).unwrap_or(0)
             }
         };
         let (key, target_host) = candidates[next_ix].clone();
@@ -8022,7 +8095,7 @@ impl Shell {
         self.sidebar_width = if self.sidebar_hidden {
             0.
         } else {
-            sidebar::width(
+            self.sidebar_size.width(
                 window.rem_size() / chasm_ui::tokens::REM,
                 f32::from(window.viewport_size().width),
             )
@@ -8059,7 +8132,11 @@ impl Shell {
         self.project_icons
             .refresh(&model, self.sidebar_rev, window, cx);
         let covered = self.sidebar_covered();
-        self.status_bar.update(cx, |bar, _| bar.cover(covered));
+        let insert = self.insert_mode();
+        self.status_bar.update(cx, |bar, _| {
+            bar.cover(covered);
+            bar.show_mode(insert);
+        });
         let items = self.menu.as_ref().and_then(|m| self.menu_items(m, cx));
         // A menu whose target went, or whose choices changed under it,
         // closes rather than act on what it no longer shows.
@@ -8351,6 +8428,7 @@ impl Shell {
                     .filter(|_| !self.prefix.is_armed())
                     .map(|(text, _)| prefix::hint(text.clone())),
             )
+            .children((self.modal_leader()).map(|first| prefix::leader_strip(&self.keymap, &first)))
             .children(
                 (self.prefix.is_armed() && !self.prefix.viewing_keys()).then(|| {
                     let over = match &self.popup {

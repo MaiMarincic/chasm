@@ -134,6 +134,16 @@ keys:
     ctrl-j: none             # give a key back to the text field
 ```
 
+If you prefer Vim's modes to a prefix key, turn on [normal and insert mode](/keyboard-shortcuts/#normal-and-insert-mode), in **Settings → Keys** or here. The keys under `prefix` are then those of normal mode, and `prefix_key` is the key that leaves insert mode (`ctrl-;` unless you set one):
+
+```yaml
+keys:
+  modal: true
+  prefix:
+    x: close-pane            # pressed by itself in normal mode
+    "g t": next-tab          # a sequence of two
+```
+
 You can also define custom **popups** (temporary floating terminals) and **scripts** and bind them to keys:
 
 ```yaml

@@ -179,6 +179,11 @@ impl Shell {
             }
             return None;
         }
+        if let LayoutAction::Place { resource, .. } = action
+            && !matches!(resource, PlaceResource::Existing { .. })
+        {
+            self.insert_into_new(cx);
+        }
         let brings = self.brings(action, cx);
         // The chat on screen takes no keys, so even on this machine what is
         // typed until the next one shows waits for it here.

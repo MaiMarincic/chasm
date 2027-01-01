@@ -7,7 +7,7 @@ use chasm_client::WorkspaceView;
 use chasm_model::TerminalId;
 use chasm_protocol::layout::Binding;
 use chasm_protocol::{
-    ProjectCloseActivity, ProjectClosePlan, ProjectCloseTab, ProjectId, SessionStatus,
+    ProjectCloseActivity, ProjectClosePlan, ProjectCloseTab, ProjectId, SessionStatus, WorktreeRef,
     project_close_command,
 };
 
@@ -44,6 +44,17 @@ impl Closing {
         view: Option<&WorkspaceView>,
         project: &ProjectId,
         agents: &[&AgentRow],
+    ) -> Self {
+        Self::of(model, view, agents, |w| w.project == *project)
+    }
+
+    /// What closing the worktrees `closes` names does, whose lines show
+    /// `agents`.
+    pub fn of(
+        model: &SidebarModel,
+        view: Option<&WorkspaceView>,
+        agents: &[&AgentRow],
+        closes: impl Fn(&WorktreeRef) -> bool,
     ) -> Self {
         let mut this = Self::default();
         for agent in agents {
@@ -82,7 +93,7 @@ impl Closing {
         let mut layouts: Vec<_> = view
             .into_iter()
             .flat_map(|v| &v.layouts)
-            .filter(|(w, _)| w.project == *project)
+            .filter(|(w, _)| closes(w))
             .collect();
         layouts.sort_by(|a, b| a.0.path.cmp(&b.0.path));
         for (worktree, layout) in layouts {
@@ -116,7 +127,7 @@ impl Closing {
             }
         }
         for s in model.shells() {
-            if s.worktree.project == *project && s.is_live() && !in_tabs.contains(&s.id) {
+            if closes(&s.worktree) && s.is_live() && !in_tabs.contains(&s.id) {
                 this.plan.shells.push((s.id, s.run));
                 this.terminals += 1;
                 if let Some(command) = running(s) {
@@ -171,7 +182,7 @@ mod tests {
     use chasm_protocol::layout::{Axis, LayoutRev, Side, WorktreeLayout};
     use chasm_protocol::{
         PaneId, ProjectRow, Row, SessionSummary, TerminalKind, TerminalLifecycle, TerminalRow,
-        WorktreeRef, WorktreeRow,
+        WorktreeRow,
     };
 
     use super::*;

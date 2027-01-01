@@ -37,16 +37,21 @@ fn opens_or_selects(cmd: Cmd) -> bool {
             | Cmd::NewAgentTab
             | Cmd::NewAgentIn
             | Cmd::Split { .. }
+            | Cmd::SplitBefore(_)
             | Cmd::StepTab { .. }
             | Cmd::Tab(_)
             | Cmd::LastTab
             | Cmd::ChooseWindow
             | Cmd::StepLine { .. }
+            | Cmd::StepWorktree { .. }
+            | Cmd::StepAgent { .. }
             | Cmd::Line(_)
             | Cmd::Focus(_)
             | Cmd::Navigate { .. }
+            | Cmd::NavigateAgents { .. }
             | Cmd::Cycle { .. }
             | Cmd::NextAttention
+            | Cmd::PrevAttention
             | Cmd::Search
             | Cmd::NewWorktree
             | Cmd::OpenBranch
@@ -115,6 +120,12 @@ impl Shell {
             | Cmd::TextSmaller
             | Cmd::TextReset
             | Cmd::ToggleSidebar
+            | Cmd::SizeSidebar { .. }
+            | Cmd::InsertMode
+            | Cmd::HalfPage { .. }
+            | Cmd::StepMachine { .. }
+            | Cmd::ChooseAgentInNeed
+            | Cmd::Quit
             | Cmd::CheckForUpdates
             | Cmd::WhatsNew
             | Cmd::SelectTheme
@@ -159,6 +170,11 @@ impl Shell {
             Cmd::FoldDevice => return self.device_fold_blocked(cx),
             Cmd::CloseDevice => return self.device_close_blocked(cx).and_then(why),
             Cmd::ToggleFocus => return self.focus_blocked(cx).and_then(why),
+            Cmd::ShowAllProjects => {
+                return (!self.focus_model(cx).focused)
+                    .then(|| "The sidebar lists every project already.".into());
+            }
+            Cmd::CopyFolder => return self.folder_in_view().err().and_then(why),
             Cmd::StepProject { .. } => {
                 return self.project_blocked(cmd, cx).and_then(why);
             }
@@ -235,7 +251,10 @@ impl Shell {
                 };
             }
             // The chat may have the command, or the prompt, already.
-            Cmd::CopyLastCommand | Cmd::StepMessage { .. } | Cmd::ToggleSteps => {
+            Cmd::CopyLastCommand
+            | Cmd::CopyLastReply
+            | Cmd::StepMessage { .. }
+            | Cmd::ToggleSteps => {
                 return self.session_blocked(cmd, cx).map(Into::into);
             }
             Cmd::CopyDebugInfo if !self.hub.read(cx).state().can_act() => {
@@ -269,8 +288,9 @@ impl Shell {
             Cmd::TerminalAddToChat => return self.selection_blocked(cx).and_then(why),
             Cmd::TerminalSendToChat => return self.send_blocked(cx),
             // Another machine may have the visit to go to.
-            Cmd::Navigate { forward } => {
-                let to = self.navigation_target(forward, cx);
+            Cmd::Navigate { forward } | Cmd::NavigateAgents { forward } => {
+                let agents_only = matches!(cmd, Cmd::NavigateAgents { .. });
+                let to = self.navigation_target(forward, agents_only, cx);
                 let elsewhere = matches!(to, Some((_, Destination::Machine(_))));
                 let settling =
                     self.switch_pending() || (self.all.multi() && self.profile.is_none());
@@ -281,9 +301,11 @@ impl Shell {
                     return None;
                 }
                 if self.hub.read(cx).state().can_act() {
-                    return why(match forward {
-                        true => "No next chat or terminal.",
-                        false => "No previous chat or terminal.",
+                    return why(match (forward, agents_only) {
+                        (true, false) => "No next chat or terminal.",
+                        (false, false) => "No previous chat or terminal.",
+                        (true, true) => "No next agent.",
+                        (false, true) => "No previous agent.",
                     });
                 }
             }
@@ -392,6 +414,7 @@ impl Shell {
             Cmd::MergeWorktree => self.merge_blocked().and_then(why),
             Cmd::UpdateMain => self.update_blocked().and_then(why),
             Cmd::MergeAndRemoveWorktree => self.merge_and_remove_blocked().and_then(why),
+            Cmd::CloseWorktree => self.close_worktree_blocked(cx),
             Cmd::SetUpGit => {
                 let in_view = self
                     .selected_worktree()
@@ -427,12 +450,12 @@ impl Shell {
                 }
             }
             // Selecting a row while switching would ask to switch back.
-            Cmd::NextAttention
+            Cmd::NextAttention | Cmd::PrevAttention
                 if self.switch_pending() || (self.all.multi() && self.profile.is_none()) =>
             {
                 why("Waiting for the active profile.")
             }
-            Cmd::NextAttention => {
+            Cmd::NextAttention | Cmd::PrevAttention => {
                 (self.attention_keys().next().is_none()).then(|| NOTHING_NEEDS_YOU.into())
             }
             Cmd::ClosePane | Cmd::CloseTerminal if self.loose.is_some() => {
@@ -451,6 +474,7 @@ impl Shell {
             | Cmd::ClosePane
             | Cmd::CloseTerminal
             | Cmd::Split { .. }
+            | Cmd::SplitBefore(_)
             | Cmd::Focus(_)
             | Cmd::Cycle { .. }
             | Cmd::ToggleZoom
@@ -746,11 +770,13 @@ impl Shell {
         let lists = (self.port_items(cx), self.job_items(cx));
         let kinds = self.device_kinds(cx);
         let automations = self.automation_items(cx);
+        let agents = self.agent_items(cx);
         let entity = cx.new(|cx| {
             let mut palette =
                 Palette::new((origin, items), lists, recent, &keymap, &file, window, cx);
             palette.set_devices(kinds, cx);
             palette.set_automations(automations, cx);
+            palette.set_agents(agents);
             if let Some(list) = list {
                 palette.open_on(list, cx);
             }
@@ -773,6 +799,7 @@ impl Shell {
                 | PaletteEvent::Wakeup(_, key, _)
                 | PaletteEvent::Automation(_, palette::AutomationChoice { key, .. })
                 | PaletteEvent::Device(_, key, _)
+                | PaletteEvent::Agent(_, key, _)
                 | PaletteEvent::Dismissed(key)) = event;
                 // The key that ended it is still down: its repeats aren't
                 // for what gets focus next.
@@ -794,7 +821,8 @@ impl Shell {
                         | PaletteEvent::Watch(..)
                         | PaletteEvent::Wakeup(..)
                         | PaletteEvent::Automation(..)
-                        | PaletteEvent::Device(..),
+                        | PaletteEvent::Device(..)
+                        | PaletteEvent::Agent(..),
                     ) => window.focus(&handle, cx),
                     (Some(handle), PaletteEvent::Dismissed(_)) => this.refocus = Some(handle),
                     (None, _) => this.focus_selected = true,
@@ -818,6 +846,9 @@ impl Shell {
                     }
                     PaletteEvent::Device(_, _, true) => {
                         palette::remember(&mut this.palette_recent, "choose-device")
+                    }
+                    PaletteEvent::Agent(_, _, true) => {
+                        palette::remember(&mut this.palette_recent, "choose-agent-in-need")
                     }
                     _ => {}
                 }
@@ -870,6 +901,17 @@ impl Shell {
                         }
                     }
                     PaletteEvent::Device(kind, ..) => this.open_kind(kind, cx),
+                    PaletteEvent::Agent(agent, ..) => {
+                        if agent.host == *this.host.id() {
+                            this.sidebar_event(SidebarEvent::Select(agent.opens), cx);
+                            this.reveal_line(agent.opens, cx);
+                        } else {
+                            cx.emit(WindowEvent::OpenOn(Hosted::new(
+                                agent.host.clone(),
+                                agent.opens,
+                            )));
+                        }
+                    }
                     PaletteEvent::Dismissed(_) => {}
                 }
                 this.mark_seen();

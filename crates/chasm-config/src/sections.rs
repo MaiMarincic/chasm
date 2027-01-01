@@ -82,7 +82,15 @@ impl Merge<'_> {
             let shown = format!("{label}.{}", entry.key);
             let value = &entry.value;
             match entry.key.as_str() {
-                "prefix_key" if value.is_null() => {}
+                "modal" | "prefix_key" if value.is_null() => {}
+                "modal" => match crate::boolean(value) {
+                    Ok(modal) => {
+                        self.config.keys.modal = modal;
+                        self.sources.insert(keys::MODAL, source);
+                        self.lines.insert(keys::MODAL, entry.line);
+                    }
+                    Err(message) => self.error(value.line, &shown, message),
+                },
                 "prefix_key" => {
                     let result = scalar(value, "a key").and_then(|text| {
                         if text == "none" {
@@ -284,6 +292,7 @@ impl Merge<'_> {
     /// bound alone, which they could never follow. Warns of the keys after
     /// the prefix when there is none.
     pub(crate) fn check_bindings(&mut self) {
+        self.settle_modal();
         let prefix_key = self.config.keys.prefix_key.as_deref().map(keys::canonical);
         for table in [Table::Prefix, Table::Direct] {
             let direct = table == Table::Direct;
@@ -342,6 +351,7 @@ impl Merge<'_> {
             }
         }
         self.check_sequences();
+        self.keep_insert_key();
         if self.config.keys.prefix_key.is_none() {
             let unused: Vec<(u32, String)> = (self.config.keys.prefix.keys())
                 .filter_map(|key| {
@@ -357,6 +367,57 @@ impl Merge<'_> {
                     "has no effect while prefix_key is none".to_owned(),
                 );
             }
+        }
+    }
+
+    /// Gives insert mode its built-in key to leave it by, unless the file
+    /// sets one. Without any the user couldn't leave it.
+    fn settle_modal(&mut self) {
+        let keys = &mut self.config.keys;
+        if !keys.modal {
+            return;
+        }
+        let set = self.entries.contains_key("keys.prefix_key");
+        if set && keys.prefix_key.is_some() {
+            return;
+        }
+        keys.prefix_key = Some(keys::MODAL_PREFIX_KEY.to_owned());
+        if set {
+            let line = self.lines.get(keys::MODAL).copied().unwrap_or(1);
+            let key = keys::MODAL_PREFIX_KEY;
+            let message = format!("needs a key that leaves insert mode, so {key} is kept for it");
+            self.warning(line, keys::MODAL, message);
+        }
+    }
+
+    /// Drops what the file binds to the built-in key of insert mode, unless
+    /// it gives that another key. Without any the user couldn't type.
+    fn keep_insert_key(&mut self) {
+        const INSERT: &str = "insert-mode";
+        let Some((insert, _)) = keys::DEFAULT_NORMAL.iter().find(|(_, c)| *c == INSERT) else {
+            return;
+        };
+        let typed = |keys: &keys::Keys| {
+            (keys.prefix_bindings().iter())
+                .any(|(_, b)| matches!(b, KeyBinding::Command(c) if c == INSERT))
+        };
+        while self.config.keys.modal && !typed(&self.config.keys) {
+            let prefix = &self.config.keys.prefix;
+            let Some(key) = keys::Keys::replacing(prefix, insert).map(|(key, _)| key.clone())
+            else {
+                return;
+            };
+            let canonical = keys::canonical(&key);
+            let (line, shown) = (self.binding_lines)
+                .get(&(Table::Prefix, canonical.clone()))
+                .map_or((1, key.clone()), |w| (w.line, w.label.clone()));
+            let message = format!(
+                "{insert} is kept for insert mode, which no other key enters; \
+                 bind {INSERT} to one to use it"
+            );
+            self.warning(line, &shown, message);
+            self.config.keys.prefix.remove(&key);
+            self.config.keys.prefix_lines.remove(&canonical);
         }
     }
 

@@ -182,6 +182,10 @@ const UNLISTED: &[(&str, &str)] = &[
     ("line-N", "the sidebar's numbers do it better"),
     ("send-prefix", "it only means something after the prefix"),
     ("command-palette", "it is the palette"),
+    (
+        "insert-mode",
+        "it only means something in normal mode, and the palette types",
+    ),
 ];
 
 /// Whether [`UNLISTED`] leaves `name` out of the palette.
@@ -245,6 +249,18 @@ const SPECS: &[Spec] = &[
         Group::Windows,
         "history next chat terminal",
     ),
+    spec(
+        "navigate-back-agent",
+        "Back to an agent",
+        Group::Windows,
+        "history previous chat",
+    ),
+    spec(
+        "navigate-forward-agent",
+        "Forward to an agent",
+        Group::Windows,
+        "history next chat",
+    ),
     spec("next-tab", "Next window", Group::Windows, "tab"),
     spec("prev-tab", "Previous window", Group::Windows, "tab"),
     spec(
@@ -255,6 +271,36 @@ const SPECS: &[Spec] = &[
     ),
     spec("rename-tab", "Rename window", Group::Windows, "tab title"),
     spec("close-tab", "Close window", Group::Windows, "tab kill"),
+    spec(
+        "split-left",
+        "Split left",
+        Group::Panes,
+        "shell vertical beside",
+    ),
+    spec(
+        "split-up",
+        "Split up",
+        Group::Panes,
+        "shell horizontal above",
+    ),
+    spec(
+        "half-page-up",
+        "Scroll half a page up",
+        Group::Panes,
+        "chat terminal transcript history",
+    ),
+    spec(
+        "half-page-down",
+        "Scroll half a page down",
+        Group::Panes,
+        "chat terminal transcript history",
+    ),
+    spec(
+        "copy-folder",
+        "Copy folder",
+        Group::Panes,
+        "path directory cwd clipboard",
+    ),
     spec(
         "split-right",
         "Split right",
@@ -467,6 +513,30 @@ const SPECS: &[Spec] = &[
         "scratch floating terminal",
     ),
     spec(
+        "next-agent",
+        "Next agent",
+        Group::Agents,
+        "session chat step down",
+    ),
+    spec(
+        "prev-agent",
+        "Previous agent",
+        Group::Agents,
+        "session chat step up",
+    ),
+    spec(
+        "choose-agent-in-need",
+        "Choose an agent…",
+        Group::Agents,
+        "session chat switch jump waiting urgent attention",
+    ),
+    spec(
+        "prev-attention",
+        "Previous agent that needs you",
+        Group::Agents,
+        "attention waiting approval finished",
+    ),
+    spec(
         "next-attention",
         "Next agent that needs you",
         Group::Agents,
@@ -489,6 +559,12 @@ const SPECS: &[Spec] = &[
         "Copy last command",
         Group::Agents,
         "shell terminal code block clipboard paste run reply",
+    ),
+    spec(
+        "copy-last-reply",
+        "Copy last reply",
+        Group::Agents,
+        "answer response message clipboard",
     ),
     spec(
         "previous-message",
@@ -761,6 +837,24 @@ const SPECS: &[Spec] = &[
         "restore deleted worktree snapshot undo",
     ),
     spec(
+        "next-worktree",
+        "Next worktree",
+        Group::Worktrees,
+        "branch step down",
+    ),
+    spec(
+        "prev-worktree",
+        "Previous worktree",
+        Group::Worktrees,
+        "branch step up",
+    ),
+    spec(
+        "close-worktree",
+        "Close worktree…",
+        Group::Worktrees,
+        "archive end shells agents windows keep folder",
+    ),
+    spec(
         "close-project",
         "Close project",
         Group::Worktrees,
@@ -791,6 +885,36 @@ const SPECS: &[Spec] = &[
         "Hide changes",
         Group::View,
         "diff review files",
+    ),
+    spec(
+        "widen-sidebar",
+        "Widen sidebar",
+        Group::View,
+        "projects sessions list size bigger",
+    ),
+    spec(
+        "narrow-sidebar",
+        "Narrow sidebar",
+        Group::View,
+        "projects sessions list size smaller",
+    ),
+    spec(
+        "show-all-projects",
+        "Show all projects",
+        Group::View,
+        "focus off sidebar every",
+    ),
+    spec(
+        "next-machine",
+        "Next machine",
+        Group::View,
+        "server host remote",
+    ),
+    spec(
+        "prev-machine",
+        "Previous machine",
+        Group::View,
+        "server host remote",
     ),
     toggle(
         "toggle-sidebar",
@@ -998,6 +1122,12 @@ const SPECS: &[Spec] = &[
         "Open config file",
         Group::App,
         "settings keys keybindings rebind yaml preferences",
+    ),
+    spec(
+        "quit",
+        "Quit Chasm",
+        Group::App,
+        "exit close leave app agents go on",
     ),
     spec(
         "check-for-updates",
@@ -1591,7 +1721,8 @@ pub fn device_settings_item() -> Item {
     }
 }
 
-/// What the palette shows of a watch or wake-up, which belong to a chat.
+/// What the palette shows of an agent, or of a watch or wake-up, which
+/// belong to a chat.
 struct ChatItemRow<'a> {
     id: String,
     title: &'a str,
@@ -1599,7 +1730,7 @@ struct ChatItemRow<'a> {
     /// The status in full, as its tooltip.
     detail: &'a str,
     warns: bool,
-    /// The title of its chat.
+    /// The title of its chat, or where the agent is.
     parent: &'a str,
 }
 
@@ -1730,6 +1861,28 @@ fn device_system_label(kind: &Kind) -> String {
     }
 }
 
+/// An agent "Choose an agent…" lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentItem {
+    pub host: crate::hosts::HostId,
+    pub opens: Selection,
+    pub name: String,
+    /// What it is doing, or what it needs.
+    pub status: String,
+    /// It can't go on without the user.
+    pub waits: bool,
+    /// Its project and worktree, and its machine unless it is this one.
+    pub place: String,
+}
+
+/// The agents listed for `query`, by index.
+pub fn agent_lines(agents: &[AgentItem], query: &str) -> Vec<usize> {
+    let text = |a: &AgentItem| format!("{} {} {}", a.name, a.status, a.place);
+    (0..agents.len())
+        .filter(|at| words_match(&text(&agents[*at]), query))
+        .collect()
+}
+
 /// The jobs listed for `query`, by index.
 pub fn job_lines(jobs: &[JobItem], query: &str) -> Vec<usize> {
     (0..jobs.len())
@@ -1752,6 +1905,8 @@ pub enum List {
     Automations,
     /// "Open device…"'s kinds.
     Devices,
+    /// "Choose an agent…"'s agents.
+    Agents,
 }
 
 /// What ended the palette, with the key that did, if one did: it is
@@ -1773,6 +1928,8 @@ pub enum PaletteEvent {
     Automation(AutomationItem, AutomationChoice),
     /// A kind of "Open device…", likewise.
     Device(Kind, Option<&'static str>, bool),
+    /// An agent of "Choose an agent…", likewise.
+    Agent(AgentItem, Option<&'static str>, bool),
     Dismissed(Option<&'static str>),
 }
 
@@ -1796,6 +1953,8 @@ pub struct Palette {
     automations: Vec<AutomationItem>,
     /// The kinds of devices, and what is said without any.
     devices: (Vec<Kind>, SharedString),
+    /// The agents, those that need the user first.
+    agents: Vec<AgentItem>,
     /// It lists [`Self::ports`] or [`Self::jobs`]
     /// rather than the commands, by index.
     listing: Option<(List, Vec<usize>)>,
@@ -1804,6 +1963,8 @@ pub struct Palette {
     recent: Vec<String>,
     /// The keys' labels: the prefix's, and the config file's name.
     prefix: SharedString,
+    /// Normal mode takes those keys without the prefix.
+    modal: bool,
     file: SharedString,
     query: Entity<Editor>,
     lines: Vec<Line>,
@@ -1851,10 +2012,12 @@ impl Palette {
             wakeups: None,
             automations: Vec::new(),
             devices: Default::default(),
+            agents: Vec::new(),
             listing: None,
             straight: false,
             recent,
             prefix: prefix_label(keymap),
+            modal: keymap.modal,
             file: file.to_owned().into(),
             query,
             lines: Vec::new(),
@@ -1878,6 +2041,7 @@ impl Palette {
         };
         self.items = items;
         self.prefix = prefix_label(keymap);
+        self.modal = keymap.modal;
         self.refusal = None;
         self.refused = None;
         if self.listing.is_none() {
@@ -1907,6 +2071,7 @@ impl Palette {
                 List::Wakeups => wakeup_lines(fetched(&self.wakeups), &query),
                 List::Automations => automation_lines(&self.automations, &query),
                 List::Devices => device_lines(&self.devices.0, &query),
+                List::Agents => agent_lines(&self.agents, &query),
             };
             self.selected = 0;
             self.lines.clear();
@@ -2029,6 +2194,11 @@ impl Palette {
         }
     }
 
+    /// Takes the agents to list, as they are when the palette opens.
+    pub fn set_agents(&mut self, agents: Vec<AgentItem>) {
+        self.agents = agents;
+    }
+
     /// Opens on `list`, as its command run by its key does: Esc closes
     /// it.
     pub fn open_on(&mut self, list: List, cx: &mut Context<Self>) {
@@ -2075,6 +2245,7 @@ impl Palette {
                 PaletteEvent::Automation(self.automations[i].clone(), how)
             }
             List::Devices => PaletteEvent::Device(self.devices.0[i].clone(), key, from_commands),
+            List::Agents => PaletteEvent::Agent(self.agents[i].clone(), key, from_commands),
         });
     }
 
@@ -2138,6 +2309,7 @@ impl Palette {
             Run::Cmd(Cmd::OpenPort) => return self.show(Some(List::Ports), cx),
             Run::Cmd(Cmd::StopProcess) => return self.show(Some(List::Jobs), cx),
             Run::Cmd(Cmd::ChooseDevice) => return self.show(Some(List::Devices), cx),
+            Run::Cmd(Cmd::ChooseAgentInNeed) => return self.show(Some(List::Agents), cx),
             Run::Watches => return self.show(Some(List::Watches), cx),
             Run::Wakeups => return self.show(Some(List::Wakeups), cx),
             Run::Automations => return self.show(Some(List::Automations), cx),
@@ -2153,7 +2325,7 @@ impl Palette {
             .flex()
             .items_center()
             .gap(style::r(4.))
-            .when(!bound.direct, |d| {
+            .when(!bound.direct && !self.modal, |d| {
                 d.child(
                     div()
                         .text_color(style::faint())
@@ -2458,6 +2630,24 @@ impl Palette {
         self.chat_item_row(at, row, cx)
     }
 
+    /// An agent's row: its name and what it is doing, and under them where.
+    fn agent_row(
+        &self,
+        at: usize,
+        agent: &AgentItem,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let row = ChatItemRow {
+            id: format!("palette-agent-{at}"),
+            title: &agent.name,
+            status: &agent.status,
+            detail: &agent.status,
+            warns: agent.waits,
+            parent: &agent.place,
+        };
+        self.chat_item_row(at, row, cx)
+    }
+
     fn chat_item_row(
         &self,
         at: usize,
@@ -2661,7 +2851,10 @@ impl Palette {
         };
         match (list, listed.get(self.selected).copied()) {
             (List::Jobs, _) => "stop",
-            (List::Watches | List::Wakeups | List::Automations | List::Devices, _) => "open",
+            (
+                List::Watches | List::Wakeups | List::Automations | List::Devices | List::Agents,
+                _,
+            ) => "open",
             (List::Ports, Some(i)) if !self.ports[i].target.can_open() => "copy",
             (List::Ports, _) => "open",
         }
@@ -2712,6 +2905,7 @@ impl Palette {
                 }
             }
             List::Wakeups => format!("Opens {}", fetched(&self.wakeups)[i].parent),
+            List::Agents => format!("Opens {}", self.agents[i].name),
             List::Automations => match &self.automations[i].held_back {
                 Some(why) => format!("Can't be run now: {}", chasm_protocol::lower_first(why)),
                 None => self.automations[i].place.clone(),
@@ -2880,6 +3074,9 @@ impl Render for Palette {
             Some((List::Devices, listed)) => (listed.iter().enumerate())
                 .map(|(at, i)| (self.device_row(at, &self.devices.0[*i], cx)).into_any_element())
                 .collect(),
+            Some((List::Agents, listed)) => (listed.iter().enumerate())
+                .map(|(at, i)| (self.agent_row(at, &self.agents[*i], cx)).into_any_element())
+                .collect(),
             None => self.command_rows(cx),
         };
         let none = rows.is_empty();
@@ -2891,6 +3088,7 @@ impl Render for Palette {
             Some(List::Wakeups) => "Open a wake-up's chat",
             Some(List::Automations) => "Open an automation",
             Some(List::Devices) => "Open a device",
+            Some(List::Agents) => "Choose an agent",
             None => "Run a command",
         };
         self.query
@@ -2976,6 +3174,10 @@ impl Render for Palette {
                                                 }
                                                 Some(List::Automations) => "No automation matches.",
                                                 Some(List::Devices) => "No device matches.",
+                                                Some(List::Agents) if self.agents.is_empty() => {
+                                                    "No agent is open."
+                                                }
+                                                Some(List::Agents) => "No agent matches.",
                                                 None => "No matching command.",
                                             }),
                                         }),
